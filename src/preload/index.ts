@@ -30,6 +30,19 @@ const api = {
   getHostInfo: (): Promise<HostInfo> => ipcRenderer.invoke('host:info'),
   openConfigFile: (): Promise<string> => ipcRenderer.invoke('host:openConfigFile'),
 
+  /** 总览布局：界面偏好，不进配置文件，单独导出/导入 */
+  exportOverviewLayout: (
+    content: string
+  ): Promise<{ ok: boolean; canceled: boolean; path: string; error?: string }> =>
+    ipcRenderer.invoke('overview:exportLayout', content),
+  importOverviewLayout: (): Promise<{
+    ok: boolean
+    canceled: boolean
+    path: string
+    json: string
+    error?: string
+  }> => ipcRenderer.invoke('overview:importLayout'),
+
   /* ------------------------------ 在线更新 ------------------------------ */
   getUpdateState: (): Promise<UpdateState> => ipcRenderer.invoke('update:state'),
   checkForUpdate: (): Promise<UpdateState> => ipcRenderer.invoke('update:check'),
@@ -48,7 +61,12 @@ const api = {
   toggleWidget: (): Promise<boolean> => ipcRenderer.invoke('widget:toggle'),
   setWidgetVisible: (visible: boolean): Promise<boolean> =>
     ipcRenderer.invoke('widget:setVisible', visible),
+  /** 组件窗口的运行时真值（不是配置里的期望值） */
+  getWidgetStatus: (): Promise<{ alive: boolean; visible: boolean }> =>
+    ipcRenderer.invoke('widget:status'),
   showSettings: (): Promise<boolean> => ipcRenderer.invoke('widget:showSettings'),
+  /** 设置窗口标题：主界面「倒数日」，设置模式「倒数日 · 设置」 */
+  setTitle: (title: string): Promise<boolean> => ipcRenderer.invoke('window:setTitle', title),
   setInteractive: (interactive: boolean): Promise<boolean> =>
     ipcRenderer.invoke('widget:setInteractive', interactive),
   /** 开始拖动：传入卡片相对窗口的位置，主进程据此换算落点 */

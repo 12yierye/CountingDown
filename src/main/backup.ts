@@ -33,3 +33,22 @@ export async function importConfigFrom(filePath: string): Promise<AppConfig> {
   }
   return replaceConfig(candidate)
 }
+
+/**
+ * 通用 JSON 文本导出 / 导入（总览布局这类「界面偏好」用）。
+ *
+ * 只负责磁盘与语法校验，不做业务校验：布局的块 id 白名单、坐标钳制都由渲染层做，
+ * 这样主进程不必认识 `OverviewLayout` 的结构，以后加一个块不用改这里。
+ */
+export async function exportJsonTextTo(filePath: string, content: string): Promise<string> {
+  // 先自检一次，避免把一段坏 JSON 写进用户选好的路径里
+  JSON.parse(content)
+  await writeFile(filePath, content, 'utf8')
+  return filePath
+}
+
+export async function importJsonTextFrom(filePath: string): Promise<string> {
+  const raw = await readFile(filePath, 'utf8')
+  JSON.parse(raw)
+  return raw
+}

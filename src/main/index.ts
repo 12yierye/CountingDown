@@ -34,12 +34,14 @@ import {
   toggleWidgetVisible,
   useTransparentWindow,
   detectTransparency,
-  getSystemTransparency
+  getSystemTransparency,
+  setSettingsTitle,
+  getWidgetStatus
 } from './windows'
 import { applyHotkey, isHotkeyRegistered, registerHotkey, unregisterHotkey } from './hotkey'
 import { createTray, destroyTray, refreshTray } from './tray'
 import { setPreviewItem } from './preview'
-import { exportConfigTo, importConfigFrom } from './backup'
+import { exportConfigTo, importConfigFrom, exportJsonTextTo, importJsonTextFrom } from './backup'
 import { startReminders, stopReminders } from './reminders'
 import {
   checkForUpdate,
@@ -146,6 +148,46 @@ function registerIpc(): void {
   ipcMain.handle('host:info', () => hostInfo())
   ipcMain.handle('host:openConfigFile', () => shell.openPath(configPath()))
 
+  /** 总览布局：界面偏好，不进配置文件，单独导出/导入 */
+  ipcMain.handle('overview:exportLayout', async (_event, content: string) => {
+    const parent = getSettingsWindow()
+    const options: Electron.SaveDialogOptions = {
+      title: '导出总览布局',
+      defaultPath: `countingdown-overview-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    }
+    const result = parent
+      ? await dialog.showSaveDialog(parent, options)
+      : await dialog.showSaveDialog(options)
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true, path: '' }
+    try {
+      await exportJsonTextTo(result.filePath, String(content ?? ''))
+      return { ok: true, canceled: false, path: result.filePath }
+    } catch (error) {
+      return { ok: false, canceled: false, path: '', error: String(error) }
+    }
+  })
+
+  ipcMain.handle('overview:importLayout', async () => {
+    const parent = getSettingsWindow()
+    const options: Electron.OpenDialogOptions = {
+      title: '导入总览布局',
+      properties: ['openFile'],
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    }
+    const result = parent
+      ? await dialog.showOpenDialog(parent, options)
+      : await dialog.showOpenDialog(options)
+    const filePath = result.filePaths?.[0]
+    if (result.canceled || !filePath) return { ok: false, canceled: true, path: '', json: '' }
+    try {
+      const json = await importJsonTextFrom(filePath)
+      return { ok: true, canceled: false, path: filePath, json }
+    } catch (error) {
+      return { ok: false, canceled: false, path: filePath, json: '', error: String(error) }
+    }
+  })
+
   ipcMain.handle('widget:toggle', () => {
     const visible = toggleWidgetVisible()
     refreshTray()
@@ -167,6 +209,8 @@ function registerIpc(): void {
     createSettingsWindow()
     return true
   })
+  /** 组件窗口的运行时真值：总览状态卡据此判断「显示中 / 已隐藏」 */
+  ipcMain.handle('widget:status', () => getWidgetStatus())
   ipcMain.handle('widget:snapCorner', (_event, corner: Corner) => {
     // 选角落即把参考基准也切成该角落，并把偏移清零
     updateConfig({
@@ -202,6 +246,12 @@ function registerIpc(): void {
 
   ipcMain.handle('settings:close', () => {
     getSettingsWindow()?.hide()
+    return true
+  })
+
+  /** 同一个窗口两套身份，标题由渲染层按当前模式给 */
+  ipcMain.handle('window:setTitle', (_event, title: string) => {
+    setSettingsTitle(String(title ?? ''))
     return true
   })
 

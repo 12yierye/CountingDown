@@ -739,6 +739,31 @@ export function getSettingsWindow(): BrowserWindow | null {
   return settingsWindow && !settingsWindow.isDestroyed() ? settingsWindow : null
 }
 
+/**
+ * 设置窗口标题。
+ *
+ * 同一个窗口承担两种身份：主界面（总览 / 全部倒数日）与设置。
+ * 标题必须跟着走，否则用户在任何一页看到的都是「设置」二字 —— 这正是
+ * 「整个窗口就是一个设置」这一误解的直接来源。空值回落到「倒数日」。
+ */
+export function setSettingsTitle(title: string): void {
+  const win = getSettingsWindow()
+  if (!win) return
+  const next = title.trim() || '倒数日'
+  if (win.getTitle() !== next) win.setTitle(next)
+}
+
+/**
+ * 组件窗口的**运行时真值**。
+ *
+ * `config.runtime.widgetVisible` 只是「期望值」：窗口被用户从任务栏关掉、
+ * 或正在透明模式重建的中间态，它仍然是 true。总览的状态卡必须读这里。
+ */
+export function getWidgetStatus(): { alive: boolean; visible: boolean } {
+  const win = getWidgetWindow()
+  return { alive: Boolean(win), visible: win ? win.isVisible() : false }
+}
+
 /* ------------------------------------------------------------------ *
  * 首次启动引导窗口
  *

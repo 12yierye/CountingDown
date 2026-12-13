@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { AppConfig, CountdownItem } from '@shared/types'
@@ -14,11 +14,17 @@ import CountdownEditor from '@/list/CountdownEditor.vue'
 import { emitSaved } from '@/utils/misc'
 
 const props = defineProps<{ config: AppConfig }>()
-const emit = defineEmits<{ (event: 'patch', patch: unknown): void }>()
+const emit = defineEmits<{
+  (event: 'patch', patch: unknown): void
+  /** 编辑子页开合：离开列表页时上层要据此拦一道未保存确认 */
+  (event: 'editing', value: boolean): void
+}>()
 
 const { t, locale } = useI18n()
 
 const editingId = ref<string | null>(null)
+
+watch(editingId, (value) => emit('editing', Boolean(value)))
 
 /** 本次「新建」出来的项：放弃编辑时要把它删掉，不在列表里留一条空白项 */
 const pendingNewId = ref<string | null>(null)

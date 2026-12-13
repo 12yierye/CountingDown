@@ -824,16 +824,18 @@ body {
   gap: 4px;
 }
 
-.settings-brand {
+/* 左上角：图标 + 模式分段控件。原来这里是一整块品牌信息（图标 + 名称 + 副标题），
+   占 60px 却没有任何操作；现在压到 32px，切换动作收在这一处 */
+.settings-switch {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 10px 14px;
+  gap: 8px;
+  padding: 4px 2px 12px;
 }
 
-.settings-brand__logo {
-  width: 32px;
-  height: 32px;
+.settings-switch__logo {
+  width: 20px;
+  height: 20px;
   flex: none;
   /* 图标自身的圆角已经画在图里了，这里不要再叠一层，否则边缘会发虚 */
   object-fit: contain;
@@ -841,24 +843,47 @@ body {
   -webkit-user-drag: none;
 }
 
-.settings-brand__text {
+.settings-switch__seg {
   display: flex;
-  flex-direction: column;
+  flex: 1;
   min-width: 0;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--cd-line-soft);
+  border-radius: var(--cd-r-sm);
+  background: var(--cd-s2);
 }
 
-.settings-brand__name {
-  font-weight: 600;
-  font-size: 14px;
-  line-height: 1.3;
-}
-
-.settings-brand__sub {
-  font-size: 11px;
-  color: var(--el-text-color-secondary);
+.settings-switch__seg-btn {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cd-ink-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.settings-switch__seg-btn:hover {
+  color: var(--cd-ink-1);
+}
+
+/* 亮度阶梯：选中的那一段再亮一档，与导航项的选中态同一套语言 */
+.settings-switch__seg-btn.is-on {
+  background: var(--cd-s4);
+  color: var(--cd-ink-1);
+  font-weight: 600;
 }
 
 .settings-nav {
@@ -953,18 +978,11 @@ body {
   font-weight: 600;
 }
 
-.settings-side__footer {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding-top: 10px;
+/* 「关于」挂在导航末尾：一条分隔线把它和上面两组分开，不再是悬在底部页脚里的孤立入口 */
+.settings-nav__tail {
+  margin-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--cd-line-soft);
-}
-
-/* 左下角的「关于」与导航子项同一套观感，但它是 footer 的固定成员 */
-.settings-side__about {
-  width: 100%;
 }
 
 .settings-main {
@@ -982,6 +1000,20 @@ body {
   padding: 12px 20px;
   border-bottom: 1px solid var(--el-border-color-light);
   background: var(--el-bg-color);
+}
+
+/* 顶栏左侧：返回按钮 + 页面标题。返回键只在设置模式出现 */
+.settings-topbar__left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.settings-topbar__left .el-button {
+  margin-left: 0;
+  /* 返回键是导航而不是操作，字号跟着标题走、不加粗 */
+  font-weight: 400;
 }
 
 .settings-topbar__title {
@@ -1196,4 +1228,701 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--cd-ink-4);
   background-clip: content-box;
+}
+
+/* ==========================================================================
+   总览（主界面首屏）
+   --------------------------------------------------------------------------
+   12 列网格，块用绝对定位摆在按列宽换算出来的像素上 —— 只存列号行号，
+   窗口一缩放位置自动跟着走。配色仍然只走亮度阶梯，不引入任何色相。
+   ========================================================================== */
+
+.ov {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 总览工具栏的挂载点：在顶栏右侧，与页面标题同级 */
+.ov-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 切到别的页面时容器留着（Teleport 目标不能消失），只是收起来 */
+.ov-slot.is-hidden {
+  display: none;
+}
+
+.ov-slot .el-button {
+  margin-left: 0;
+}
+
+.ov-tip {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.ov-grid {
+  position: relative;
+  width: 100%;
+  min-height: 120px;
+  transition: height 0.15s ease;
+}
+
+/**
+ * 编辑态网格线：由 OverviewPanel 用 SVG 按公式逐条画，这里只管观感。
+ *
+ * 不用 CSS 背景平铺的理由：`background-size` 用百分比时浏览器按小数像素重复，
+ * 宽度累积舍入后会出现「有的格 77px、有的格 78px」；而且第一根线固定在 0 处，
+ * 容器左上角就贴线了。改成矢量线以后，每格宽窄一致、四边留白恒等于 --ov-pad。
+ */
+.ov-grid.is-editing {
+  border-radius: var(--cd-r-md);
+}
+
+.ov-lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.ov-lines line {
+  stroke: var(--cd-line-soft);
+  stroke-width: 1;
+}
+
+.ov-grid__cell {
+  position: absolute;
+  transition:
+    left 0.12s ease,
+    top 0.12s ease,
+    width 0.12s ease,
+    height 0.12s ease;
+}
+
+/**
+ * 预测框：松手后会占的格子。
+ * 块本身跟手走像素，这个框吸在格子上并带过渡 —— 拖动过程中就能看出结果尺寸。
+ */
+.ov-ghost {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  border: 1px dashed var(--cd-ink-3);
+  border-radius: var(--cd-r-md);
+  background: color-mix(in srgb, var(--cd-ink-1) 9%, transparent);
+  transition:
+    left 0.12s ease,
+    top 0.12s ease,
+    width 0.12s ease,
+    height 0.12s ease;
+}
+
+.ov-ghost__size {
+  position: absolute;
+  top: 4px;
+  right: 7px;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--cd-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 拖动中的块不跟动画，否则永远慢半拍 */
+.ov-grid__cell.is-dragging,
+.ov-block.is-dragging {
+  transition: none;
+  z-index: 2;
+}
+
+.ov-block {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--cd-line);
+  border-radius: var(--cd-r-md);
+  background: var(--cd-s1);
+  overflow: hidden;
+}
+
+.ov-block:focus-visible {
+  outline: 2px solid var(--cd-ink-3);
+  outline-offset: 2px;
+}
+
+.ov-block.is-editing {
+  border-color: var(--cd-ink-4);
+  border-style: dashed;
+}
+
+/* 拖起来的那一块：抬起来一点，和下面的预测框区分开 */
+.ov-block.is-dragging {
+  background: var(--cd-s4);
+  border-style: solid;
+  border-color: var(--cd-ink-3);
+  opacity: 0.94;
+  box-shadow: 0 10px 26px rgb(0 0 0 / 34%);
+  cursor: grabbing;
+}
+
+.ov-block__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 18px;
+  margin-bottom: 8px;
+}
+
+.ov-block__grip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--cd-ink-3);
+  cursor: grab;
+  touch-action: none;
+}
+
+.ov-block__grip:active {
+  cursor: grabbing;
+}
+
+.ov-block__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cd-ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-block__tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.ov-block__tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--cd-r-sm);
+  background: transparent;
+  color: var(--cd-ink-3);
+  cursor: pointer;
+}
+
+.ov-block__tool:hover {
+  background: var(--cd-s3);
+  color: var(--cd-ink-1);
+}
+
+.ov-block__tool.is-danger:hover {
+  color: var(--el-color-danger);
+}
+
+.ov-block__resize {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+  touch-action: none;
+  border-right: 2px solid var(--cd-ink-4);
+  border-bottom: 2px solid var(--cd-ink-4);
+  border-bottom-right-radius: 3px;
+}
+
+.ov-block__body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 紧凑档：标题栏与内边距一起收 */
+.ov-block.is-compact {
+  padding: 8px 10px 10px;
+}
+
+.ov-block.is-compact .ov-block__head {
+  margin-bottom: 6px;
+}
+
+/* ---------------------------------- 状态卡 ---------------------------------- */
+
+.ov-status {
+  display: flex;
+  gap: 16px;
+  min-height: 0;
+  flex: 1;
+}
+
+.ov-status__canvas {
+  flex: none;
+  width: 42%;
+  max-width: 300px;
+  min-width: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.ov-status.is-compact .ov-status__canvas {
+  width: 34%;
+}
+
+.ov-status__info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.ov-status__name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-status__days {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ov-status__days strong {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.ov-status__date {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-status__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ov-chip {
+  padding: 1px 7px;
+  border: 1px solid var(--cd-line);
+  border-radius: var(--cd-r-full);
+  font-size: 11.5px;
+  color: var(--cd-ink-2);
+  white-space: nowrap;
+}
+
+/* 「显示中」只看得出亮度差：亮一点 = 活着，暗一点 = 关着 */
+.ov-chip.is-on {
+  color: var(--cd-ink-1);
+  border-color: var(--cd-ink-4);
+  background: var(--cd-s3);
+}
+
+.ov-chip.is-off {
+  color: var(--cd-ink-3);
+}
+
+.ov-status__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.ov-status__actions .el-button {
+  margin-left: 0;
+}
+
+/* --------------------------------- 倒数日速览 --------------------------------- */
+
+.ov-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.ov-list__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--cd-r-sm);
+  background: transparent;
+  color: var(--cd-ink-1);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ov-list__row:hover {
+  background: var(--cd-s3);
+}
+
+.ov-list__row.is-active {
+  border-color: var(--cd-ink-4);
+  background: var(--cd-s4);
+}
+
+.ov-list__row.is-disabled {
+  color: var(--cd-ink-3);
+}
+
+.ov-list__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--cd-ink-3);
+  border-radius: 50%;
+}
+
+.ov-list__row.is-active .ov-list__dot {
+  border-color: var(--cd-ink-1);
+  background: var(--cd-ink-1);
+}
+
+.ov-list__row.is-today .ov-list__dot {
+  background: var(--cd-accent);
+  border-color: var(--cd-accent);
+}
+
+.ov-list__name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-list__days {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--cd-ink-2);
+}
+
+.ov-list__date {
+  flex: none;
+  max-width: 45%;
+  font-size: 11.5px;
+  color: var(--cd-ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-list__more,
+.ov-link {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--el-color-primary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ov-list__more:hover,
+.ov-link:hover {
+  text-decoration: underline;
+}
+
+/* ---------------------------------- 常用开关 ---------------------------------- */
+
+.ov-quick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+
+.ov-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ov-quick__actions {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.ov-quick__actions .el-button {
+  margin-left: 0;
+}
+
+/* ----------------------------------- 统计 ----------------------------------- */
+
+.ov-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-height: 0;
+}
+
+.ov-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: var(--cd-r-sm);
+  background: var(--cd-s2);
+  min-width: 0;
+}
+
+.ov-stat--wide {
+  grid-column: span 2;
+}
+
+.ov-stat__value {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-stat__value--text {
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-stat__label {
+  font-size: 11.5px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* --------------------------------- 接下来到期 --------------------------------- */
+
+.ov-upcoming {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.ov-upcoming__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 13px;
+  border-bottom: 1px solid var(--cd-line-soft);
+}
+
+.ov-upcoming__row:last-of-type {
+  border-bottom: none;
+}
+
+.ov-upcoming__name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-upcoming__days {
+  flex: none;
+  color: var(--cd-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-upcoming__days.is-today {
+  color: var(--cd-ink-1);
+  font-weight: 600;
+}
+
+.ov-upcoming__date {
+  flex: none;
+  max-width: 42%;
+  font-size: 11.5px;
+  color: var(--cd-ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------------------------------- 快捷键 ---------------------------------- */
+
+.ov-hotkey {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  justify-content: center;
+  min-height: 0;
+}
+
+.ov-hotkey__key kbd {
+  display: inline-block;
+  padding: 3px 8px;
+  border: 1px solid var(--cd-line);
+  border-bottom-width: 2px;
+  border-radius: var(--cd-r-sm);
+  background: var(--cd-s2);
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--cd-ink-1);
+}
+
+.ov-hotkey__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.5;
+}
+
+/* ---------------------------------- 使用引导 ---------------------------------- */
+
+.ov-guide {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 0;
+}
+
+.ov-guide__text {
+  flex: 1;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.5;
+}
+
+.ov-guide .el-button {
+  margin-left: 0;
+  flex: none;
+}
+
+/* ---------------------------------- 浮层 ---------------------------------- */
+
+.ov-empty {
+  margin: 8px 0;
+  font-size: 12.5px;
+  color: var(--el-text-color-secondary);
+}
+
+.ov-pop {
+  position: absolute;
+  z-index: 3000;
+  min-width: 220px;
+  max-width: 280px;
+  padding: 10px 12px;
+  border: 1px solid var(--cd-line);
+  border-radius: var(--cd-r-md);
+  background: var(--cd-s2);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
+}
+
+.ov-add {
+  right: 0;
+  top: 34px;
+}
+
+.ov-format {
+  position: fixed;
+}
+
+.ov-pop__title {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--el-text-color-secondary);
+}
+
+.ov-pop__row {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--cd-r-sm);
+  background: transparent;
+  color: var(--cd-ink-1);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ov-pop__row:hover {
+  background: var(--cd-s4);
+}
+
+.ov-seg {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.ov-seg button {
+  flex: 1;
+  padding: 4px 6px;
+  border: 1px solid var(--cd-line);
+  border-radius: var(--cd-r-sm);
+  background: transparent;
+  color: var(--cd-ink-2);
+  font-family: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ov-seg button:hover {
+  background: var(--cd-s3);
+  color: var(--cd-ink-1);
+}
+
+.ov-seg button.is-on {
+  border-color: var(--cd-ink-4);
+  background: var(--cd-s4);
+  color: var(--cd-ink-1);
+  font-weight: 600;
 }

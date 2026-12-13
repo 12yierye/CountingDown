@@ -1,0 +1,622 @@
+// 总览与双模式验证：落地页 / data-nav / 网格块 / 编辑态 / 缩放 / 增删 / 拖拽 / 格式 / 导入导出 / 模式切换 / 状态真值
+const { app, BrowserWindow, dialog } = require('electron')
+const fs = require('node:fs')
+const path = require('node:path')
+
+const appRoot = path.resolve(__dirname, '..')
+const outDir = path.join(appRoot, '.verify')
+const userData = path.join(appRoot, '.probe-userdata-overview')
+fs.mkdirSync(outDir, { recursive: true })
+fs.mkdirSync(userData, { recursive: true })
+
+/**
+ * 导出/导入走的是原生对话框，无人值守下点不掉。
+ * 在同一个进程里直接把 dialog 的两个方法替掉 —— 只影响本脚本，不改产品代码。
+ */
+const exportPath = path.join(outDir, 'overview-layout-export.json')
+const importPath = path.join(outDir, 'overview-layout-import.json')
+dialog.showSaveDialog = async () => ({ canceled: false, filePath: exportPath })
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [importPath] })
+
+const logFile = path.join(outDir, 'overview.log')
+fs.writeFileSync(logFile, 'start ' + new Date().toISOString() + '\n')
+
+const write = (line) => {
+  const text = typeof line === 'string' ? line : JSON.stringify(line)
+  try {
+    fs.appendFileSync(logFile, text + '\n')
+  } catch (error) {
+    /* ignore */
+  }
+  try {
+    process.stdout.write(text + '\n')
+  } catch (error) {
+    /* ignore */
+  }
+}
+
+process.on('uncaughtException', (error) => write('MAIN_UNCAUGHT ' + (error && error.stack)))
+app.setPath('userData', userData)
+
+const main = require(path.join(appRoot, 'out/main/index.js'))
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * 按渲染入口区分窗口，不再靠标题。
+ * 主界面模式下窗口标题就是「倒数日」，和组件窗口同名 —— 用标题找会拿错。
+ */
+function winByPage(page) {
+  return (
+    BrowserWindow.getAllWindows().find((win) => {
+      try {
+        return win.webContents.getURL().indexOf(page) >= 0
+      } catch (error) {
+        return false
+      }
+    }) || null
+  )
+}
+
+async function evalIn(win, expression) {
+  if (!win) return 'NO_WINDOW'
+  try {
+    return await win.webContents.executeJavaScript(expression)
+  } catch (error) {
+    return 'EVAL_FAIL ' + error
+  }
+}
+
+async function jsonIn(win, expression) {
+  const raw = await evalIn(win, `JSON.stringify(${expression})`)
+  try {
+    return JSON.parse(raw)
+  } catch (error) {
+    return { parseError: String(raw) }
+  }
+}
+
+/**
+ * 读块的渲染态（行内 style）而不是 localStorage：
+ * 后者有 250ms 防抖，交互刚结束可能还没落盘，断言会假阴性。
+ */
+let styleOfImpl = null
+const styleOf = (id) =>
+  jsonIn(
+    windowRef,
+    `(function(){var c=document.querySelector('[data-block="${id}"]');
+      if(!c)return null;
+      return {left:c.style.left,top:c.style.top,width:c.style.width,height:c.style.height}})()`
+  )
+
+let windowRef = null
+
+const SEED = [
+  {
+    id: 'ov_a',
+    name: '元旦',
+    enabled: true,
+    target: { mode: 'annual', date: '2027-01-01T00:00', month: 1, day: 1 },
+    text: { hint: '', futureText: '', todayText: '', pastText: '', unit: '' }
+  },
+  {
+    id: 'ov_b',
+    name: '毕业纪念',
+    enabled: true,
+    target: { mode: 'once', date: '2027-06-30T00:00', month: 6, day: 30 },
+    text: { hint: '', futureText: '', todayText: '', pastText: '', unit: '' }
+  },
+  {
+    id: 'ov_c',
+    name: '已过的那天',
+    enabled: true,
+    target: { mode: 'once', date: '2024-03-01T00:00', month: 3, day: 1 },
+    text: { hint: '', futureText: '', todayText: '', pastText: '', unit: '' }
+  }
+]
+
+app.whenReady().then(async () => {
+  await wait(4500)
+
+  main.openSettingsWindow()
+  await wait(3000)
+
+  const win = winByPage('settings.html')
+  windowRef = win
+  write('settings window found=' + Boolean(win))
+  if (!win) return app.quit()
+
+  // 布局存在 localStorage 里，会跨运行残留；先清掉再重载，落地断言才确定
+  await evalIn(win, `localStorage.removeItem('cd.overview.layout')`)
+  win.webContents.reload()
+  await wait(2500)
+
+  // 预置三条数据（一条未来、一条更远、一条已过去）
+  await evalIn(
+    win,
+    `window.cd.updateConfig(${JSON.stringify({ countdowns: SEED, activeId: 'ov_a' })}).then(function(){return 'ok'})`
+  )
+  await wait(1200)
+
+  // 1) 落地页与标题
+  write(
+    'landing=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `({
+            title: document.title,
+            winTitle: ${JSON.stringify(win.getTitle())},
+            activeNav: (document.querySelector('.settings-nav__item.is-active')||{}).textContent||'',
+            topbar: (document.querySelector('.settings-topbar__title')||{}).textContent||'',
+            navCount: document.querySelectorAll('[data-nav]').length,
+            blocks: [].slice.call(document.querySelectorAll('[data-block]')).map(function(b){return b.getAttribute('data-block')}),
+            mainNav: [].slice.call(document.querySelectorAll('.settings-nav__item[data-nav]')).map(function(b){return b.getAttribute('data-nav')}),
+            toolbarInTopbar: !!document.querySelector('.settings-topbar__actions #ov-toolbar-slot .el-button'),
+            hasBack: !!document.querySelector('[data-mode="main"]')
+          })`
+        )
+      )
+  )
+
+  // 9) 窗口缩放：块用列号定位，换宽度后不该重叠、不该溢出网格
+  await evalIn(win, `document.querySelector('[data-nav="overview"]').click()`)
+  await wait(600)
+  const geometry = []
+  for (const width of [1200, 1040, 960]) {
+    win.setSize(width, 760)
+    // 等窗口真的换了宽度再量。某些桌面环境（远程会话 / 固定分辨率）会拒绝程序化改窗口尺寸，
+    // 这时只量当前这一档，并显式记下来 —— 免得三档量成同一个宽度还以为通过了
+    for (let i = 0; i < 20 && win.getBounds().width !== width; i += 1) await wait(100)
+    if (win.getBounds().width !== width) {
+      geometry.push({ width, skipped: true, winW: win.getBounds().width, reason: 'resize-refused' })
+      break
+    }
+    await wait(400)
+    geometry.push(
+      await jsonIn(
+        win,
+        `(function(){
+          var grid=document.querySelector('.ov-grid');
+          var gr=grid.getBoundingClientRect();
+          var cells=[].slice.call(document.querySelectorAll('.ov-grid__cell'));
+          var rects=cells.map(function(c){return {id:c.getAttribute('data-block'),r:c.getBoundingClientRect()}});
+          var overlaps=0;
+          for(var i=0;i<rects.length;i++){
+            for(var j=i+1;j<rects.length;j++){
+              var a=rects[i].r,b=rects[j].r;
+              if(a.left<b.right-1&&b.left<a.right-1&&a.top<b.bottom-1&&b.top<a.bottom-1)overlaps++;
+            }
+          }
+          // 列宽是除出来的小数，右边缘天然有亚像素误差；这里报出最大溢出量而不是只数个数
+          var over=0;
+          rects.forEach(function(x){
+            over=Math.max(over, x.r.right-gr.right, gr.left-x.r.left);
+          });
+          return {width:${width}, winW: ${win.getBounds().width}, gridW: Math.round(gr.width), cells: rects.length, overlaps: overlaps,
+                  overPx: Math.round(over*10)/10,
+                  firstLeft: rects.length?Math.round(rects[0].r.left-gr.left):-1};
+        })()`
+      )
+    )
+  }
+  write('geometry=' + JSON.stringify(geometry))
+
+  // 2) 状态卡：可见性必须来自主进程真值
+  await evalIn(win, `window.cd.setWidgetVisible(false).then(function(){return 'ok'})`)
+  await wait(2600)
+  write(
+    'statusAfterHide=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `({chip: (document.querySelector('.ov-chip.is-off')||{}).textContent||'',
+             on: !!document.querySelector('.ov-chip.is-on'),
+             days: (document.querySelector('.ov-status__days strong')||{}).textContent||'',
+             date: (document.querySelector('.ov-status__date')||{}).textContent||''})`
+        )
+      )
+  )
+  await evalIn(win, `window.cd.setWidgetVisible(true).then(function(){return 'ok'})`)
+  await wait(2600)
+  write(
+    'statusAfterShow=' +
+      JSON.stringify(
+        await jsonIn(win, `({on: !!document.querySelector('.ov-chip.is-on')})`)
+      )
+  )
+
+  // 3) 编辑态：把手 / 移除 / 添加 / 网格底纹
+  await evalIn(win, `document.querySelector('#ov-toolbar-slot .el-button').click()`)
+  await wait(600)
+  write(
+    'editMode=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `({tips: !!document.querySelector('.ov-tip'),
+             grips: document.querySelectorAll('.ov-block__grip').length,
+             handles: document.querySelectorAll('.ov-block__resize').length,
+             tools: document.querySelectorAll('.ov-block__tool').length,
+             gridEditing: !!document.querySelector('.ov-grid.is-editing')})`
+        )
+      )
+  )
+
+  // 3a) 网格线：格子宽窄一致、四边留白相等、块到线等距
+  // 先等编辑态的坐标系生效（pad 由 0 变 6、SVG 线渲染出来），否则量到的是上一帧
+  for (let i = 0; i < 25; i += 1) {
+    const ready = await evalIn(
+      win,
+      `(function(){var g=document.querySelector('.ov-grid');
+        if(!g)return 0;
+        var pad=parseFloat(getComputedStyle(g).getPropertyValue('--ov-pad'))||0;
+        var lines=document.querySelectorAll('.ov-lines line').length;
+        return (pad>0 && lines>0) ? 1 : 0})()`
+    )
+    if (ready) break
+    await wait(120)
+  }
+  await wait(250)
+  write(
+    'gridLines=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `(function(){
+            var grid=document.querySelector('.ov-grid');
+            var cs=getComputedStyle(grid);
+            var pad=parseFloat(cs.getPropertyValue('--ov-pad'))||0;
+            var col=parseFloat(cs.getPropertyValue('--ov-col'))||0;
+            var gap=parseFloat(cs.getPropertyValue('--ov-gap'))||0;
+            var g=grid.getBoundingClientRect();
+            var lines=[].slice.call(document.querySelectorAll('.ov-lines line'));
+            var v=lines.filter(function(l){return l.getAttribute('x1')===l.getAttribute('x2')})
+                        .map(function(l){return parseFloat(l.getAttribute('x1'))}).sort(function(a,b){return a-b});
+            var h=lines.filter(function(l){return l.getAttribute('y1')===l.getAttribute('y2')})
+                        .map(function(l){return parseFloat(l.getAttribute('y1'))}).sort(function(a,b){return a-b});
+            var gaps=[]; for(var i=1;i<v.length;i++) gaps.push(v[i]-v[i-1]);
+            var cols=[], seams=[]; gaps.forEach(function(d,i){(i%2===0?cols:seams).push(d)});
+            var spread=function(a){return a.length?Math.round((Math.max.apply(null,a)-Math.min.apply(null,a))*100)/100:0};
+            var dist=function(pos,list){var best=1e9;list.forEach(function(x){best=Math.min(best,Math.abs(pos-x))});return Math.round(best*10)/10};
+            var blocks=[].slice.call(document.querySelectorAll('[data-block]')).map(function(c){
+              var r=c.getBoundingClientRect();
+              return {id:c.getAttribute('data-block'),
+                      left:dist(r.left-g.left,v), right:dist(r.right-g.left,v),
+                      top:dist(r.top-g.top,h), bottom:dist(r.bottom-g.top,h)};
+            });
+            return {pad:pad, col:Math.round(col*100)/100, gap:gap,
+                    vCount:v.length, hCount:h.length,
+                    colSpread:spread(cols), seamSpread:spread(seams),
+                    leftPad:Math.round(v[0]*10)/10,
+                    rightPad:Math.round((g.width-v[v.length-1])*10)/10,
+                    topPad:Math.round(h[0]*10)/10,
+                    bottomPad:Math.round((g.height-h[h.length-1])*10)/10,
+                    blockInsets:blocks};
+          })()`
+        )
+      )
+  )
+
+  // 3b) 增删块：添加「统计」→ 4 块；再移除 → 回到 3 块
+  await evalIn(
+    win,
+    `(function(){var bs=[].slice.call(document.querySelectorAll('#ov-toolbar-slot .el-button'));
+      var hit=bs.filter(function(b){return b.textContent.trim()==='添加块'})[0];if(hit)hit.click();return hit?'ok':'missing'})()`
+  )
+  await wait(400)
+  await evalIn(
+    win,
+    `(function(){var rows=[].slice.call(document.querySelectorAll('.ov-add .ov-pop__row'));
+      var hit=rows.filter(function(b){return b.textContent.trim()==='统计'})[0];if(hit)hit.click();return hit?'ok':'missing'})()`
+  )
+  await wait(600)
+  const afterAdd = await jsonIn(
+    win,
+    `[].slice.call(document.querySelectorAll('[data-block]')).map(function(b){return b.getAttribute('data-block')})`
+  )
+  await evalIn(
+    win,
+    `(function(){var t=document.querySelector('[data-block="stats"] .ov-block__tool.is-danger');if(t)t.click();return t?'ok':'missing'})()`
+  )
+  await wait(600)
+  const afterRemove = await jsonIn(
+    win,
+    `[].slice.call(document.querySelectorAll('[data-block]')).map(function(b){return b.getAttribute('data-block')})`
+  )
+  write('addRemove blocks=' + JSON.stringify({ afterAdd, afterRemove }))
+
+  // 4) Alt + 方向键换位：list 块右移一格
+  const before = await styleOf('list')
+  const dispatch = await evalIn(
+    win,
+    `(function(){var b=document.querySelector('[data-block="list"]');
+      if(!b)return 'missing';
+      b.focus();
+      var ev=new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true,bubbles:true,cancelable:true});
+      b.dispatchEvent(ev);
+      return 'ok:'+(document.activeElement&&document.activeElement.getAttribute('data-block'))})()`
+  )
+  write('nudgeDispatch=' + dispatch)
+  await wait(900)
+  const after = await styleOf('list')
+  write('nudge list ' + JSON.stringify(before) + ' -> ' + JSON.stringify(after))
+
+  // 5) 块齿轮：日期样式改短横线 —— 块内变、桌面卡片不变
+  await evalIn(
+    win,
+    `(function(){var b=document.querySelector('[data-block="list"] .ov-block__tool');b.click();return 'ok'})()`
+  )
+  await wait(500)
+  write(
+    'popover=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `({open: !!document.querySelector('.ov-format'),
+             segs: document.querySelectorAll('.ov-format .ov-seg').length,
+             titles: [].slice.call(document.querySelectorAll('.ov-format .ov-pop__title')).map(function(n){return n.textContent.trim()})})`
+        )
+      )
+  )
+  const dateBefore = await evalIn(
+    win,
+    `(document.querySelector('[data-block="list"] .ov-list__date')||{}).textContent||''`
+  )
+  await evalIn(
+    win,
+    `(function(){var bs=[].slice.call(document.querySelectorAll('.ov-format .ov-seg button'));
+      var hit=bs.filter(function(b){return b.textContent.trim()==='短横线'})[0];
+      if(hit)hit.click();return hit?'ok':'missing'})()`
+  )
+  await wait(500)
+  const dateAfter = await evalIn(
+    win,
+    `(document.querySelector('[data-block="list"] .ov-list__date')||{}).textContent||''`
+  )
+  const widgetTitle = await evalIn(
+    winByPage('widget.html'),
+    `(document.querySelector('.cd-card__hint')||{}).textContent||''`
+  )
+  write('dateStyle ' + JSON.stringify({ before: dateBefore, after: dateAfter, widgetHint: widgetTitle }))
+
+  // 6) 指针拖拽：把 quick 块往下拖一行（模拟真实 pointerdown/move/up）
+  // 6a) 预测框：按下并移动（不松手）时，网格里应出现带尺寸标注的浅色目标框
+  await evalIn(
+    win,
+    `(function(){
+      var cell=document.querySelector('[data-block="quick"]');
+      var grip=cell.querySelector('.ov-block__grip');
+      var r=grip.getBoundingClientRect();
+      window.__cdDrag={x:r.left+4,y:r.top+4};
+      grip.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+4,clientY:r.top+4,bubbles:true}));
+      window.dispatchEvent(new PointerEvent('pointermove',{clientX:r.left+4,clientY:r.top+4+108,bubbles:true}));
+      return 'ok'})()`
+  )
+  await wait(400)
+  write(
+    'ghost=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `(function(){var g=document.querySelector('.ov-ghost');
+            var cell=document.querySelector('[data-block="quick"]');
+            return {exists: !!g,
+                    size: g?(g.querySelector('.ov-ghost__size')||{}).textContent:'',
+                    ghostTop: g?g.style.top:'',
+                    blockTop: cell?cell.style.top:'',
+                    follows: !!cell && !!g && cell.style.top !== g.style.top}})()`
+        )
+      )
+  )
+  // 松手，恢复现场
+  await evalIn(
+    win,
+    `window.dispatchEvent(new PointerEvent('pointerup',{clientX:window.__cdDrag.x,clientY:window.__cdDrag.y+108,bubbles:true}))`
+  )
+  await wait(500)
+
+  const dragBefore = await styleOf('quick')
+  await evalIn(
+    win,
+    `(function(){
+      var cell=document.querySelector('[data-block="quick"]');
+      var grip=cell.querySelector('.ov-block__grip');
+      var r=grip.getBoundingClientRect();
+      grip.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+4,clientY:r.top+4,bubbles:true}));
+      var stepY=88;
+      window.dispatchEvent(new PointerEvent('pointermove',{clientX:r.left+4,clientY:r.top+4+stepY,bubbles:true}));
+      window.dispatchEvent(new PointerEvent('pointerup',{clientX:r.left+4,clientY:r.top+4+stepY,bubbles:true}));
+      return 'ok'})()`
+  )
+  await wait(900)
+  const dragAfter = await styleOf('quick')
+  write('drag quick ' + JSON.stringify(dragBefore) + ' -> ' + JSON.stringify(dragAfter))
+
+  // 5b) 缩放：右下把手左拖一格，宽 5 → 4（quick 的 minW 正好是 4）
+  const resizeBefore = await styleOf('quick')
+  await evalIn(
+    win,
+    `(function(){
+      var cell=document.querySelector('[data-block="quick"]');
+      var h=cell.querySelector('.ov-block__resize');
+      var r=h.getBoundingClientRect();
+      var grid=document.querySelector('.ov-grid');
+      // 列宽/缝宽/留白由页面用 CSS 变量给出，别在脚本里重算公式
+      var cs=getComputedStyle(grid);
+      var stepX=parseFloat(cs.getPropertyValue('--ov-step-x'));
+      h.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+2,clientY:r.top+2,bubbles:true}));
+      window.dispatchEvent(new PointerEvent('pointermove',{clientX:r.left+2-stepX,clientY:r.top+2,bubbles:true}));
+      window.dispatchEvent(new PointerEvent('pointerup',{clientX:r.left+2-stepX,clientY:r.top+2,bubbles:true}));
+      return 'ok'})()`
+  )
+  await wait(900)
+  const resizeAfter = await styleOf('quick')
+  write('resize quick ' + JSON.stringify(resizeBefore) + ' -> ' + JSON.stringify(resizeAfter))
+
+  // 5c) 导出布局：入口在「备份与恢复」页，不在编辑工具栏
+  await evalIn(win, `document.querySelector('[data-mode="settings"]').click()`)
+  await wait(700)
+  await evalIn(win, `document.querySelector('[data-nav="backup"]').click()`)
+  await wait(700)
+  write(
+    'backupPage=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `({topbar:(document.querySelector('.settings-topbar__title')||{}).textContent||'',
+             sections: [].slice.call(document.querySelectorAll('.cd-section__title')).map(function(n){return n.textContent.trim()}),
+             hasToolbar: !!document.querySelector('#ov-toolbar-slot .el-button')})`
+        )
+      )
+  )
+  try {
+    fs.rmSync(exportPath, { force: true })
+  } catch (error) {
+    /* ignore */
+  }
+  await evalIn(
+    win,
+    `(function(){var bs=[].slice.call(document.querySelectorAll('.cd-section .el-button'));
+      var hit=bs.filter(function(b){return b.textContent.trim()==='导出布局…'})[0];if(hit)hit.click();return hit?'ok':'missing'})()`
+  )
+  await wait(1200)
+  let exported = { ok: false }
+  try {
+    const raw = fs.readFileSync(exportPath, 'utf8')
+    const parsed = JSON.parse(raw)
+    exported = {
+      ok: true,
+      app: parsed.app,
+      kind: parsed.kind,
+      blocks: (parsed.layout?.blocks || []).map((b) => b.id)
+    }
+  } catch (error) {
+    exported = { ok: false, error: String(error) }
+  }
+  write('export=' + JSON.stringify(exported))
+
+  // 5d) 导入布局：换成「状态卡 6×3 + 快捷键 3×2」，未知块与越界坐标都要被丢掉/钳制
+  fs.writeFileSync(
+    importPath,
+    JSON.stringify(
+      {
+        app: 'countingdown',
+        kind: 'overview-layout',
+        layout: {
+          version: 1,
+          blocks: [
+            { id: 'status', x: 0, y: 0, w: 6, h: 3, density: 'compact' },
+            { id: 'hotkey', x: 6, y: 0, w: 3, h: 2, density: 'detailed' },
+            { id: 'not-a-block', x: 0, y: 0, w: 4, h: 2 },
+            { id: 'stats', x: 99, y: -5, w: 99, h: 99, density: 'weird' }
+          ]
+        }
+      },
+      null,
+      2
+    )
+  )
+  await evalIn(
+    win,
+    `(function(){var bs=[].slice.call(document.querySelectorAll('.cd-section .el-button'));
+      var hit=bs.filter(function(b){return b.textContent.trim()==='导入布局…'})[0];if(hit)hit.click();return hit?'ok':'missing'})()`
+  )
+  await wait(1400)
+  // 导入后回总览看结果
+  await evalIn(win, `document.querySelector('[data-mode="main"]').click()`)
+  await wait(900)
+  write(
+    'import=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `({blocks: [].slice.call(document.querySelectorAll('[data-block]')).map(function(b){return b.getAttribute('data-block')}),
+             layouts: JSON.parse(localStorage.getItem('cd.overview.layout')||'{"blocks":[]}').blocks,
+             compact: !!document.querySelector('[data-block="status"].is-compact')})`
+        )
+      )
+  )
+
+  // 6b) 总览里的「调外观」必须同时切模式，否则会出现「外观面板 + 主界面导航」
+  await evalIn(
+    win,
+    `(function(){var bs=[].slice.call(document.querySelectorAll('[data-block="status"] .el-button'));
+      var hit=bs.filter(function(b){return b.textContent.trim()==='调外观'})[0];if(hit)hit.click();return hit?'ok':'missing'})()`
+  )
+  await wait(800)
+  write(
+    'statusJump=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `({topbar:(document.querySelector('.settings-topbar__title')||{}).textContent||'',
+             toolbarInTopbar: !!document.querySelector('.settings-topbar__actions #ov-toolbar-slot .el-button'),
+            hasBack: !!document.querySelector('[data-mode="main"]'),
+             navs: [].slice.call(document.querySelectorAll('.settings-nav__item[data-nav]')).map(function(b){return b.getAttribute('data-nav')}),
+             hasAppearanceForm: !!document.querySelector('.appearance-fields') || document.querySelectorAll('.field-row').length > 0})`
+        )
+      )
+  )
+  await evalIn(win, `document.querySelector('[data-mode="main"]').click()`)
+  await wait(600)
+
+  // 7) 完成编辑 → 设置模式：返回键 / 五项 / 改名后的文案
+  await evalIn(
+    win,
+    `(function(){var bs=[].slice.call(document.querySelectorAll('#ov-toolbar-slot .el-button'));
+      var hit=bs.filter(function(b){return b.textContent.trim()==='完成'})[0];if(hit)hit.click();return 'ok'})()`
+  )
+  await wait(400)
+  await evalIn(
+    win,
+    `document.querySelector('[data-mode="settings"]').click()`
+  )
+  await wait(800)
+  write(
+    'settingsMode=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `({winTitle: ${JSON.stringify('')} , title: document.title,
+             navs: [].slice.call(document.querySelectorAll('.settings-nav__item[data-nav]')).map(function(b){return b.getAttribute('data-nav')+':'+b.textContent.trim()}),
+             toolbarInTopbar: !!document.querySelector('.settings-topbar__actions #ov-toolbar-slot .el-button'),
+            hasBack: !!document.querySelector('[data-mode="main"]'),
+             search: !!document.querySelector('.settings-search'),
+             topbar: (document.querySelector('.settings-topbar__title')||{}).textContent||''})`
+        )
+      )
+  )
+  write('titleAfterSwitch=' + win.getTitle())
+
+  await evalIn(win, `document.querySelector('[data-mode="main"]').click()`)
+  await wait(700)
+  write(
+    'backToMain=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `({topbar:(document.querySelector('.settings-topbar__title')||{}).textContent||'',
+             blocks: document.querySelectorAll('[data-block]').length})`
+        )
+      )
+  )
+  write('titleAfterBack=' + win.getTitle())
+
+  // 8) 主界面的列表页仍然可用（改名 + 分模式后不该坏）
+  await evalIn(win, `document.querySelector('[data-nav="list"]').click()`)
+  await wait(700)
+  write(
+    'listPage=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `({topbar:(document.querySelector('.settings-topbar__title')||{}).textContent||'',
+             rows: document.querySelectorAll('.cd-row').length,
+             hasEditor: !!document.querySelector('.cd-editor')})`
+        )
+      )
+  )
+
+  write('done')
+  app.quit()
+})

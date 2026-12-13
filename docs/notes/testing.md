@@ -2,15 +2,32 @@
 
 可复跑脚本与已确认的行为。
 
-## 这一轮改到的验证脚本
+## 当前可跑的脚本（2026-12 重写）
 
-- `appearance-check.cjs`：卡片数 4 → 5（多了「一键配色」），并先点 `[data-cd-advanced]`
-  再数控件；`.settings-preview` → `.settings-rail`。
-- 其余脚本仍按 `.settings-nav__item` 文字定位，折叠不影响它们（`v-show` 保证节点在 DOM 里）。
+| 脚本 | 覆盖 |
+| --- | --- |
+| `nav-check.cjs` | 落地页、`data-nav` 集合、齿轮进设置、返回、搜索过滤、回到离开前那一页 |
+| `overview-check.cjs` | 总览三块、编辑态、增删、Alt+方向键、pointer 拖拽、缩放、格式浮层、日期样式隔离、导出/导入布局、1200/1040/960 三档零重叠、状态真值 |
+| `appearance-page-check.cjs` | 外观页 4 分组 / 控件计数、「完整参数 ↔ 精简参数」展开收起 |
+| `preset-page-check.cjs` | 预设页 5 个内置预设、缩略图、套用后写入全局外观 |
+| `list-editor-check.cjs` | 列表行、打开编辑页、改名保存（保存不返回）、返回列表、新建后放弃不残留 |
 
-> **本轮未能实跑 GUI 脚本**：本机 `node_modules/electron/dist/electron.exe` 不存在
-> （Electron 二进制未下载），只完成了 `tsc` / `vue-tsc` / `electron-vite build` 三道静态验证。
-> 复跑前先 `pnpm install` 让 Electron 走镜像补下二进制，再按下面的「验证脚本」逐条执行。
+通用约定：
+
+- 导航按 `data-nav="<SectionId>"` 定位，**不按文字**（文案会改，SectionId 不会）。
+- 窗口按 `webContents.getURL()` 区分，**不按标题**（主界面标题就是「倒数日」，与组件窗口同名）。
+- 等条件（`waitFor`）而不是等固定毫秒；新建这类要过 IPC 往返的路径用固定等待会偶发踩在重渲染中间态。
+- 断言读**渲染态**（元素行内 style），不读 localStorage：布局落盘有 250ms 防抖，读存储会假阴性。
+- 原生对话框（导出/导入布局）在脚本进程内直接替换 `dialog.showSaveDialog / showOpenDialog`，不改产品代码。
+
+## 已归档的旧脚本
+
+`scripts/legacy/` 下 14 个脚本在双模式重构**之前**就已失效（引用 `.settings-nav__head-label`、
+`.settings-nav__group`、`.preview-wrap`、「日期与文案」等当前不存在的选择器/文案），
+原因与证据见 `scripts/legacy/README.md`。它们保留作历史断言清单，不要直接跑。
+
+> **环境坑**：本机若 `ELECTRON_RUN_AS_NODE=1`，`require('electron')` 拿到的是路径字符串。
+> 运行方式：`env -u ELECTRON_RUN_AS_NODE ./node_modules/electron/dist/electron.exe scripts/xxx.cjs`。
 
 ---
 

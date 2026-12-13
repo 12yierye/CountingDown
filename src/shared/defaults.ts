@@ -820,6 +820,51 @@ export function weekdayLabel(date: Date, language: string): string {
   return zh ? weekZh[date.getDay()] : weekEn[date.getDay()]
 }
 
+/** 总览块可覆盖的日期样式；全局日期格式不动 */
+export type OverviewDateStyle = 'zh' | 'dash' | 'day-only'
+
+/**
+ * 总览专用的日期格式化。
+ *
+ * 为什么不复用 `formatDateLabel`：那个函数的文案是**桌面卡片**的既定观感
+ * （中文固定「M 月 D 日 · 周X」），改它会连带动卡片。总览块允许用户自己选样式，
+ * 因此单独给一条支路 —— 桌面卡片一行都不动，配置结构也不用加字段。
+ */
+export function formatOverviewDate(
+  target: TargetConfig,
+  effective: Date,
+  language: string,
+  style: OverviewDateStyle = 'zh',
+  showWeekday = true
+): string {
+  if (Number.isNaN(effective.getTime())) return '—'
+  const zh = language !== 'en-US'
+  const week = showWeekday ? weekdayLabel(effective, language) : ''
+  const time = targetHasTime(target)
+    ? ` ${pad2(effective.getHours())}:${pad2(effective.getMinutes())}`
+    : ''
+  const year = effective.getFullYear()
+  const month = effective.getMonth() + 1
+  const day = effective.getDate()
+
+  let date: string
+  if (style === 'dash') {
+    date = `${year}-${pad2(month)}-${pad2(day)}`
+  } else if (style === 'day-only') {
+    date = zh ? `${month} 月 ${day} 日` : `${effective.toLocaleString('en-US', { month: 'short' })} ${day}`
+  } else if (target.mode === 'annual') {
+    // 「每年」的项不写年份：写出来反而像是一次性日期
+    date = zh ? `${month} 月 ${day} 日` : `${effective.toLocaleString('en-US', { month: 'short' })} ${day}`
+  } else {
+    date = zh
+      ? `${year} 年 ${month} 月 ${day} 日`
+      : `${effective.toLocaleString('en-US', { month: 'short' })} ${day}, ${year}`
+  }
+
+  const tail = [week, time.trim()].filter(Boolean).join(' ')
+  return tail ? `${date} · ${tail}` : date
+}
+
 /** 文案里可以用的变量名；界面上的说明直接用这份清单生成，不会两处对不上 */
 export const TEXT_VARIABLES = ['days', 'year', 'month', 'day', 'week', 'date'] as const
 export type TextVariable = (typeof TEXT_VARIABLES)[number]

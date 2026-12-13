@@ -112,32 +112,6 @@ async function onStartupChange(value: boolean): Promise<void> {
   }
 }
 
-async function openConfigFolder(): Promise<void> {
-  const path = await window.cd.openConfigFile()
-  if (path) ElMessage.warning(path)
-}
-
-/** 导出/导入整份配置：换机、重装、误删时的唯一逃生口 */
-async function exportSettings(): Promise<void> {
-  const result = await window.cd.exportConfig()
-  if (result.ok) ElMessage.success(t('integration.exported', { path: result.path }))
-  else if (!result.canceled) ElMessage.error(result.error ?? '')
-}
-
-async function importSettings(): Promise<void> {
-  const result = await window.cd.importConfig()
-  if (result.ok) {
-    ElMessage.success(t('integration.imported'))
-    return
-  }
-  if (result.canceled) return
-  ElMessage.error(
-    result.error === 'INVALID_CONFIG'
-      ? t('integration.importInvalid')
-      : t('integration.importFailed', { error: result.error ?? '' })
-  )
-}
-
 function setNotifyEnabled(value: boolean): void {
   emit('patch', { runtime: { notifications: value } })
 }
@@ -168,11 +142,6 @@ function setNotifyEnabled(value: boolean): void {
       />
     </FieldRow>
 
-    <FieldRow :label="t('integration.configFile')">
-      <el-button size="small" plain @click="openConfigFolder">
-        {{ t('integration.configFile') }}
-      </el-button>
-    </FieldRow>
   </SettingSection>
 
   <SettingSection
@@ -223,23 +192,6 @@ function setNotifyEnabled(value: boolean): void {
     </FieldRow>
   </SettingSection>
 
-  <SettingSection
-    :title="t('integration.backup')"
-    :help="t('integration.backupHint')"
-    :default-open="false"
-    persist-key="integration.backup"
-  >
-    <FieldRow stacked>
-      <div class="inline-group">
-        <el-button size="small" plain @click="exportSettings">
-          {{ t('integration.exportConfig') }}
-        </el-button>
-        <el-button size="small" plain @click="importSettings">
-          {{ t('integration.importConfig') }}
-        </el-button>
-      </div>
-    </FieldRow>
-  </SettingSection>
 </template>
 
 <style scoped>
@@ -255,12 +207,6 @@ function setNotifyEnabled(value: boolean): void {
   align-items: center;
 }
 
-.inline-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
 
 .hotkey {
   display: flex;

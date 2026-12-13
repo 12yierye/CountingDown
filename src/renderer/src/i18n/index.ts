@@ -5,20 +5,20 @@ export const messages = {
   'zh-CN': {
     app: {
       name: '倒数日',
-      subtitle: '桌面角落的倒数日小组件'
+      titleMain: '倒数日',
+      titleSettings: '倒数日 · 设置'
     },
     nav: {
-      list: '倒数日列表',
-      settings: '全局设置',
-      target: '文案与显示',
+      overview: '总览',
+      list: '全部倒数日',
+      settingsEntry: '设置',
+      target: '卡片文字',
       appearance: '外观',
-      layout: '布局',
-      behavior: '窗口',
-      integration: '系统',
+      behavior: '桌面与窗口',
+      integration: '启动与系统',
+      backup: '备份与恢复',
       preset: '预设主题',
       about: '关于',
-      groupCountdown: '倒数日',
-      groupContent: '显示内容',
       groupLook: '外观与风格',
       groupSystem: '窗口与系统',
       searchPlaceholder: '搜索设置…',
@@ -62,6 +62,114 @@ export const messages = {
       resetGroup: '重置',
       resetGroupDone: '已重置这一组',
       previewToggle: '预览'
+    },
+    backup: {
+      settingsTitle: '设置备份',
+      settingsHint: '把全部设置导出成一个 JSON 文件；换机、重装或误删时可以再导入回来',
+      settingsRowHint: '文件里包含倒数日列表、外观、窗口与全部行为设置',
+      exportConfig: '导出设置…',
+      importConfig: '导入设置…',
+      openConfigFile: '打开配置文件位置',
+      layoutTitle: '总览布局',
+      layoutHint: '布局不进配置文件，单独备份',
+      layoutRowHint: '包含每块的位置、大小、密度与日期/天数写法；换机后导入即可还原',
+      exportLayout: '导出布局…',
+      importLayout: '导入布局…',
+      layoutReset: '恢复默认布局',
+      layoutResetTitle: '恢复默认布局',
+      layoutResetConfirm: '会回到「状态卡 + 速览 + 常用开关」三块，自己调过的位置和格式都会丢掉。',
+      layoutResetDone: '已恢复默认布局',
+      exported: '已导出到 {path}',
+      exportFailed: '导出失败',
+      imported: '已导入设置',
+      importFailed: '导入失败：{error}',
+      importInvalid: '这个文件不是有效的倒数日配置',
+      layoutExported: '布局已导出',
+      layoutImported: '布局已导入',
+      layoutImportInvalid: '这个文件不是有效的布局'
+    },
+    overview: {
+      unitDays: '{days} 天',
+      block: {
+        status: '当前显示',
+        list: '倒数日速览',
+        quick: '常用开关',
+        stats: '统计',
+        upcoming: '接下来到期',
+        hotkey: '快捷键与托盘',
+        onboarding: '使用引导'
+      },
+      status: {
+        noItem: '还没有可显示的倒数日',
+        shown: '显示中',
+        hidden: '已隐藏',
+        show: '显示到桌面',
+        hide: '从桌面隐藏',
+        switchItem: '换一项',
+        appearance: '调外观'
+      },
+      list: {
+        empty: '列表还是空的，去「全部倒数日」新建一项',
+        more: '还有 {count} 项，查看全部'
+      },
+      quick: {
+        showWidget: '桌面卡片',
+        notify: '当天提醒',
+        snap: '吸附右上角',
+        snapped: '已吸附到右上角',
+        backup: '备份与恢复'
+      },
+      stats: {
+        total: '全部',
+        enabled: '已启用',
+        nearest: '最近的到期',
+        passed: '已过去'
+      },
+      upcoming: {
+        empty: '没有已启用的倒数日',
+        all: '查看全部'
+      },
+      hotkey: {
+        none: '未设置',
+        hint: '按下快捷键可以显示或隐藏桌面卡片；托盘右键还有更多开关。',
+        edit: '修改快捷键'
+      },
+      guide: {
+        text: '忘记了某个功能在哪，可以按原步骤再走一遍引导。',
+        short: '按原步骤再看一遍引导。',
+        button: '重新查看引导'
+      },
+      edit: {
+        enter: '编辑布局',
+        done: '完成',
+        add: '添加块',
+        addTitle: '添加到总览',
+        addEmpty: '所有块都已经在总览里了',
+        reset: '恢复默认',
+        resetTitle: '恢复默认布局',
+        resetConfirm: '会回到「状态卡 + 速览 + 常用开关」三块，自己调过的位置和格式都会丢掉。',
+        resetDone: '已恢复默认布局',
+        tip: '拖动左上角的把手换位置，拖右下角改大小。Alt + 方向键可以一格一格移动。',
+        drag: '拖动换位置',
+        format: '格式与密度',
+        remove: '从总览移除',
+        resize: '拖动改大小',
+        density: '密度',
+        densityCompact: '紧凑',
+        densityDetailed: '详细',
+        dateStyle: '日期样式',
+        dateZh: '中文',
+        dateDash: '短横线',
+        dateDayOnly: '只到日',
+        weekday: '星期',
+        weekdayInherit: '跟随全局',
+        weekdayShow: '显示',
+        weekdayHide: '隐藏',
+        daysStyle: '天数写法',
+        daysPhrase: '还有 N 天',
+        daysNumber: 'N 天',
+        daysBare: '只要数字'
+      }
     },
     sample: {
       title: '元旦',
@@ -294,15 +402,6 @@ export const messages = {
       hotkeyOk: '快捷键已生效：{key}',
       startup: '开机自动启动',
       startupHint: '开机后自动运行并隐藏设置窗口（开发模式下不生效）',
-      configFile: '打开配置文件位置',
-      backup: '备份与恢复',
-      backupHint: '把全部设置导出成一个 JSON 文件；换机、重装或误删时可以再导入回来',
-      exportConfig: '导出设置…',
-      importConfig: '导入设置…',
-      exported: '已导出到 {path}',
-      imported: '已导入设置',
-      importFailed: '导入失败：{error}',
-      importInvalid: '这个文件不是有效的倒数日配置',
       notify: '到期提醒',
       notifyPermission: '系统通知',
       notifyPermissionHint:
@@ -543,20 +642,20 @@ export const messages = {
   'en-US': {
     app: {
       name: 'Countdown',
-      subtitle: 'A countdown widget for your desktop corner'
+      titleMain: 'Countdown',
+      titleSettings: 'Countdown · Settings'
     },
     nav: {
-      list: 'Countdowns',
-      settings: 'Global settings',
-      target: 'Texts & display',
+      overview: 'Overview',
+      list: 'All countdowns',
+      settingsEntry: 'Settings',
+      target: 'Card text',
       appearance: 'Appearance',
-      layout: 'Layout',
-      behavior: 'Window',
-      integration: 'System',
+      behavior: 'Desktop & window',
+      integration: 'Startup & system',
+      backup: 'Backup & restore',
       preset: 'Presets',
       about: 'About',
-      groupCountdown: 'Countdowns',
-      groupContent: 'Content',
       groupLook: 'Look & feel',
       groupSystem: 'Window & system',
       searchPlaceholder: 'Search settings…',
@@ -600,6 +699,115 @@ export const messages = {
       resetGroup: 'Reset',
       resetGroupDone: 'This group was reset',
       previewToggle: 'Preview'
+    },
+    backup: {
+      settingsTitle: 'Settings backup',
+      settingsHint: 'Export every setting into one JSON file; import it back after a reinstall or a mistake.',
+      settingsRowHint: 'The file holds the countdown list, appearance, window and every behaviour setting.',
+      exportConfig: 'Export settings…',
+      importConfig: 'Import settings…',
+      openConfigFile: 'Open config file location',
+      layoutTitle: 'Overview layout',
+      layoutHint: 'The layout is not part of the settings file — back it up separately.',
+      layoutRowHint: 'Covers each block position, size, density and date/days wording.',
+      exportLayout: 'Export layout…',
+      importLayout: 'Import layout…',
+      layoutReset: 'Restore default layout',
+      layoutResetTitle: 'Restore default layout',
+      layoutResetConfirm: 'Brings back the three default blocks and discards your positions and formats.',
+      layoutResetDone: 'Default layout restored',
+      exported: 'Exported to {path}',
+      exportFailed: 'Could not export',
+      imported: 'Settings imported',
+      importFailed: 'Import failed: {error}',
+      importInvalid: 'This file is not a valid countdown backup',
+      layoutExported: 'Layout exported',
+      layoutImported: 'Layout imported',
+      layoutImportInvalid: 'This file is not a valid layout'
+    },
+    overview: {
+      unitDays: '{days} d',
+      block: {
+        status: 'Now showing',
+        list: 'Countdowns',
+        quick: 'Quick switches',
+        stats: 'Stats',
+        upcoming: 'Coming up',
+        hotkey: 'Hotkey & tray',
+        onboarding: 'Walkthrough'
+      },
+      status: {
+        noItem: 'Nothing to show yet',
+        shown: 'On desktop',
+        hidden: 'Hidden',
+        show: 'Show on desktop',
+        hide: 'Hide from desktop',
+        switchItem: 'Switch item',
+        appearance: 'Tune look'
+      },
+      list: {
+        empty: 'The list is empty — create one in All countdowns',
+        more: '{count} more — view all'
+      },
+      quick: {
+        showWidget: 'Desktop card',
+        notify: 'Remind on the day',
+        snap: 'Snap to top-right',
+        snapped: 'Snapped to top-right',
+        backup: 'Backup & restore'
+      },
+      stats: {
+        total: 'Total',
+        enabled: 'Enabled',
+        nearest: 'Nearest',
+        passed: 'Passed'
+      },
+      upcoming: {
+        empty: 'No enabled countdowns',
+        all: 'View all'
+      },
+      hotkey: {
+        none: 'Not set',
+        hint: 'Press the hotkey to show or hide the desktop card; the tray menu has more switches.',
+        edit: 'Change hotkey'
+      },
+      guide: {
+        text: 'Forgot where something lives? Run the walkthrough again from the start.',
+        short: 'Run the walkthrough again.',
+        button: 'Replay walkthrough'
+      },
+      edit: {
+        enter: 'Edit layout',
+        done: 'Done',
+        add: 'Add block',
+        addTitle: 'Add to overview',
+        addEmpty: 'Every block is already on the overview',
+        reset: 'Restore default',
+        resetTitle: 'Restore default layout',
+        resetConfirm:
+          'This brings back the three default blocks and discards your positions and formats.',
+        resetDone: 'Default layout restored',
+        tip: 'Drag the handle at the top-left to move, drag the bottom-right corner to resize. Alt + arrow keys move one cell.',
+        drag: 'Drag to move',
+        format: 'Format & density',
+        remove: 'Remove from overview',
+        resize: 'Drag to resize',
+        density: 'Density',
+        densityCompact: 'Compact',
+        densityDetailed: 'Detailed',
+        dateStyle: 'Date style',
+        dateZh: 'Chinese',
+        dateDash: 'Dashed',
+        dateDayOnly: 'Day only',
+        weekday: 'Weekday',
+        weekdayInherit: 'Follow global',
+        weekdayShow: 'Show',
+        weekdayHide: 'Hide',
+        daysStyle: 'Days wording',
+        daysPhrase: 'in N days',
+        daysNumber: 'N d',
+        daysBare: 'Number only'
+      }
     },
     sample: {
       title: 'New Year',
@@ -843,15 +1051,6 @@ export const messages = {
       hotkeyOk: 'Hotkey active: {key}',
       startup: 'Launch at login',
       startupHint: 'Start hidden in the background (no effect in dev mode)',
-      configFile: 'Open config file location',
-      backup: 'Backup & restore',
-      backupHint: 'Export every setting to a JSON file and import it back later',
-      exportConfig: 'Export settings…',
-      importConfig: 'Import settings…',
-      exported: 'Exported to {path}',
-      imported: 'Settings imported',
-      importFailed: 'Import failed: {error}',
-      importInvalid: 'That file is not a valid Countdown configuration',
       notify: 'Due reminder',
       notifyPermission: 'System notifications',
       notifyPermissionHint:
