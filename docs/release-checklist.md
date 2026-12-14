@@ -24,6 +24,8 @@
 | `*.blockmap` | 可选，本项目不做增量下载 |
 
 仓库里的 `release/latest.yml` 跟着提交，只作留档（能 diff 出版本、体积、sha512）。
+`.gitignore` 里是 `release/*` + `!release/latest.yml`，安装包与 `win-unpacked` 仍然不进版本库；
+写回整目录 `release/` 会让这条例外失效。
 
 ## 三条规则
 

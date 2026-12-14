@@ -2,13 +2,22 @@
 node_modules/
 .pnpm-store/
 .pnpm-cache/
+# 本项目用 pnpm（pnpm-lock.yaml 是唯一锁文件）。npm / yarn 顺手生成的锁文件
+# 会跟 pnpm 的快照打架，npx 跑一次就会出现一个，别让它们混进版本库。
+package-lock.json
+npm-shrinkwrap.json
+yarn.lock
 
 # ---------------------------------------------------------------- 构建产物
 out/
 dist/
 .vite/
 *.tsbuildinfo
-release/
+# release/ 里只有清单需要留档（能 diff 出版本、体积、sha512），
+# 安装包与 win-unpacked 每次构建都重新生成，不进版本库。
+# 注意不能写 `release/`：目录被整体忽略后，`!release/latest.yml` 不生效。
+release/*
+!release/latest.yml
 
 # ---------------------------------------------------------------- 自写安装器（C#）
 # bin/ 是 dotnet build 的输出（cd-setup.exe 在这里），obj/ 是还原与中间缓存，
@@ -37,6 +46,8 @@ Desktop.ini
 .idea/
 .vscode/
 *.swp
+# 设计稿 / 画布导出文件（例如「修改界面布局.miora」），与代码无关
+*.miora
 
 # ---------------------------------------------------------------- 本地环境变量
 .env
