@@ -698,8 +698,18 @@ watch(
               class="ov-slot"
               :class="{ 'is-hidden': section !== 'overview' }"
             ></div>
-            <!-- 当前页没有可撤销的改动就不显示，而不是摆一颗灰按钮占位 -->
-            <el-button v-if="undoStack.length" size="small" plain @click="undo">
+            <!--
+              当前页没有可撤销的改动就不显示，而不是摆一颗灰按钮占位。
+              总览页也一律不显示：总览的「拖块换位置 / 缩放」是界面偏好、不进撤销栈，
+              按钮摆在那里只会让人以为布局能撤销；键盘 Ctrl+Z 仍然可用，
+              覆盖状态卡里那些真正会改配置的开关。
+            -->
+            <el-button
+              v-if="undoStack.length && section !== 'overview'"
+              size="small"
+              plain
+              @click="undo"
+            >
               <el-icon><RefreshLeft /></el-icon>
               <span style="margin-left: 6px">{{ t('common.undo') }}</span>
             </el-button>

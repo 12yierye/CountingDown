@@ -20,7 +20,11 @@ import {
   BLOCK_ORDER,
   OVERVIEW_COLUMNS,
   OVERVIEW_GAP,
+  OVERVIEW_MAX_ROWS,
   OVERVIEW_ROW_HEIGHT,
+  OVERVIEW_TITLE_MAX,
+  QUICK_ITEMS,
+  QUICK_ITEM_LABEL,
   addBlock,
   loadOverviewLayout,
   moveBlock,
@@ -35,7 +39,8 @@ import type {
   OverviewBlockId,
   OverviewDateStyle,
   OverviewDaysStyle,
-  OverviewLayout
+  OverviewLayout,
+  QuickItemId
 } from '@/settings/overviewLayout'
 import BlockFrame from '@/components/overview/BlockFrame.vue'
 import { BLOCK_COMPONENTS } from '@/components/overview/registry'
@@ -181,10 +186,18 @@ const ghostStyle = computed<Record<string, string>>(() => {
   }
 })
 
-/** 用到的行数：编辑态多留一行落点 */
+/**
+ * 用到的行数。
+ *
+ * 编辑态**不再额外多留一行**：多一行就是 88px，页面内容总高随之变化，
+ * 原本刚好没有滚动条的窗口会凭空冒出一条，退出编辑态又消失 —— 整页跟着跳。
+ * 落点行只在**拖动时**长出来（把预测框算进来），松手前就能看见目标格，
+ * 静态观感与视图态等高。
+ */
 const rowCount = computed(() => {
   const bottom = layout.value.blocks.reduce((max, block) => Math.max(max, block.y + block.h), 0)
-  return editing.value ? bottom + 1 : bottom
+  const target = preview.value ? preview.value.y + preview.value.h : 0
+  return Math.max(bottom, target)
 })
 
 /** 网格高度：行数 × 行距 + 上下两段留白 */
@@ -228,6 +241,13 @@ interface DragState {
   startY: number
   origin: { x: number; y: number; w: number; h: number }
   originPx: { left: number; top: number; width: number; height: number }
+  /**
+   * 指针动过 3px 没有。
+   *
+   * 编辑态整张卡都是拖动面，点一下卡片也算 pointerdown —— 不设阈值的话，
+   * 一次单纯的点选会走完「落位 + 重排」，被钉住的块重新压实，整页跳一下。
+   */
+  moved: boolean
 }
 
 const drag = ref<DragState | null>(null)
@@ -248,7 +268,8 @@ function beginDrag(block: OverviewBlock, mode: 'move' | 'resize', event: Pointer
     startX: event.clientX,
     startY: event.clientY,
     origin: { x: block.x, y: block.y, w: block.w, h: block.h },
-    originPx
+    originPx,
+    moved: false
   }
   float.value = { ...originPx }
   preview.value = { id: block.id, ...drag.value.origin }
@@ -262,6 +283,13 @@ function onPointerMove(event: PointerEvent): void {
   if (!state || !float.value || stepX.value <= 0) return
   const dx = event.clientX - state.startX
   const dy = event.clientY - state.startY
+
+  // 阈值之前什么都不做：一次点击不该被当成「拖到原处后松手」
+  if (!state.moved) {
+    if (Math.abs(dx) < 3 && Math.abs(dy) < 3) return
+    state.moved = true
+  }
+
   const meta = BLOCK_META[state.id]
 
   if (state.mode === 'move') {
@@ -275,7 +303,15 @@ function onPointerMove(event: PointerEvent): void {
     const dcol = Math.round(dx / stepX.value)
     const drow = Math.round(dy / stepY.value)
     const x = Math.min(Math.max(state.origin.x + dcol, 0), OVERVIEW_COLUMNS - state.origin.w)
-    preview.value = { id: state.id, x, y: Math.max(state.origin.y + drow, 0), w: state.origin.w, h: state.origin.h }
+    /**
+     * 行号必须封顶到 OVERVIEW_MAX_ROWS：预测框决定网格高度（落点行跟着长），
+     * 不封顶就能一边拖一边把页面拖成几千像素，滚动条跟着冒出来。
+     */
+    const y = Math.min(
+      Math.max(state.origin.y + drow, 0),
+      Math.max(0, OVERVIEW_MAX_ROWS - state.origin.h)
+    )
+    preview.value = { id: state.id, x, y, w: state.origin.w, h: state.origin.h }
     return
   }
 
@@ -293,7 +329,10 @@ function onPointerMove(event: PointerEvent): void {
     Math.max(Math.round((width + gutter * 2 + OVERVIEW_GAP) / stepX.value), meta.minW),
     OVERVIEW_COLUMNS - state.origin.x
   )
-  const rows = Math.max(Math.round((height + gutter * 2 + OVERVIEW_GAP) / stepY.value), meta.minH)
+  const rows = Math.min(
+    Math.max(Math.round((height + gutter * 2 + OVERVIEW_GAP) / stepY.value), meta.minH),
+    OVERVIEW_MAX_ROWS
+  )
   preview.value = { id: state.id, x: state.origin.x, y: state.origin.y, w: cols, h: rows }
 }
 
@@ -304,7 +343,8 @@ function endDrag(): void {
   drag.value = null
   float.value = null
   preview.value = null
-  if (!state || !view) return
+  // 没动过 = 只是一次点击：不落位、不重排，避免「点一下就整页跳」
+  if (!state || !view || !state.moved) return
   layout.value =
     state.mode === 'move'
       ? moveBlock(layout.value, state.id, view.x, view.y)
@@ -338,6 +378,8 @@ function nudge(block: OverviewBlock, dx: number, dy: number): void {
 
 function toggleEditing(): void {
   editing.value = !editing.value
+  // 菜单只属于编辑态，退出时一起收掉，否则再进编辑它会自己冒出来
+  addOpen.value = false
   if (!editing.value) closePopover()
 }
 
@@ -399,8 +441,10 @@ function closePopover(): void {
 }
 
 function onGlobalPointerDown(event: PointerEvent): void {
-  if (!popover.open) return
   const target = event.target as HTMLElement | null
+  // 点别处就把「添加块」菜单收起来；触发按钮自己除外，否则它会被先关再 toggle 开
+  if (addOpen.value && !target?.closest('.ov-add-wrap')) addOpen.value = false
+  if (!popover.open) return
   if (target?.closest('.ov-pop')) return
   if (target?.closest('.ov-block__tool')) return
   closePopover()
@@ -418,6 +462,32 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 function setDensity(value: 'compact' | 'detailed'): void {
   if (!popover.id) return
   layout.value = updateBlock(layout.value, popover.id, { density: value })
+}
+
+/** 浮层里当前勾选的显示项；`items` 没配过就是全部 */
+const shownItems = computed<QuickItemId[]>(() => popoverBlock.value?.items ?? QUICK_ITEMS)
+
+/** 只剩最后一条时禁用它的复选框：勾掉就成空壳块了 */
+function isOnlyItem(id: QuickItemId): boolean {
+  return shownItems.value.length === 1 && shownItems.value[0] === id
+}
+
+/** 标题：留空写回 undefined，而不是一个空字符串 —— 空标题会让块头整片塌掉 */
+function setTitle(value: string): void {
+  if (!popover.id) return
+  const text = value.replace(/\s+/g, ' ').trim().slice(0, OVERVIEW_TITLE_MAX)
+  layout.value = updateBlock(layout.value, popover.id, { title: text || undefined })
+}
+
+/** 显示项：至少留一条，全勾掉会让这块变成空壳 */
+function toggleItem(id: QuickItemId): void {
+  if (!popover.id || !popoverBlock.value) return
+  const current = popoverBlock.value.items ?? QUICK_ITEMS
+  const next = current.indexOf(id) >= 0 ? current.filter((item) => item !== id) : [...current, id]
+  if (!next.length) return
+  layout.value = updateBlock(layout.value, popover.id, {
+    items: QUICK_ITEMS.filter((item) => next.indexOf(item) >= 0)
+  })
 }
 
 function setDateFormat(value: OverviewDateStyle | undefined): void {
@@ -450,9 +520,33 @@ function setDaysStyle(value: OverviewDaysStyle): void {
     -->
     <Teleport to="#ov-toolbar-slot" defer>
       <template v-if="editing">
-        <el-button size="small" plain :disabled="!missingBlocks.length" @click="addOpen = !addOpen">
-          {{ t('overview.edit.add') }}
-        </el-button>
+        <!--
+          「添加块」的菜单挂在按钮自己身上。
+          它以前写在内容区里（`.ov` 的 `right:0; top:34px`），而触发它的按钮在顶栏 ——
+          两个坐标系不一致，菜单就落在网格右上方，和按钮脱开一截。
+        -->
+        <span class="ov-add-wrap">
+          <el-button
+            size="small"
+            plain
+            :disabled="!missingBlocks.length"
+            @click="addOpen = !addOpen"
+          >
+            {{ t('overview.edit.add') }}
+          </el-button>
+          <div v-if="addOpen" class="ov-pop ov-add">
+            <p class="ov-pop__title">{{ t('overview.edit.addTitle') }}</p>
+            <button
+              v-for="id in missingBlocks"
+              :key="id"
+              class="ov-pop__row"
+              @click="appendBlock(id)"
+            >
+              {{ t(BLOCK_META[id].titleKey) }}
+            </button>
+            <p v-if="!missingBlocks.length" class="ov-empty">{{ t('overview.edit.addEmpty') }}</p>
+          </div>
+        </span>
         <el-button size="small" plain @click="restoreDefault">
           {{ t('overview.edit.reset') }}
         </el-button>
@@ -460,12 +554,13 @@ function setDaysStyle(value: OverviewDaysStyle): void {
           {{ t('overview.edit.done') }}
         </el-button>
       </template>
-      <el-button v-else size="small" plain @click="toggleEditing">
-        {{ t('overview.edit.enter') }}
-      </el-button>
+      <!-- 提示语不再占一行：编辑态一进一出多 26px，滚动条就会跟着闪。改成按钮的 tooltip -->
+      <el-tooltip v-else :content="t('overview.edit.tip')" placement="bottom" :show-after="240">
+        <el-button size="small" plain @click="toggleEditing">
+          {{ t('overview.edit.enter') }}
+        </el-button>
+      </el-tooltip>
     </Teleport>
-
-    <p v-if="editing" class="ov-tip">{{ t('overview.edit.tip') }}</p>
 
     <div
       ref="gridRef"
@@ -481,6 +576,13 @@ function setDaysStyle(value: OverviewDaysStyle): void {
         '--ov-row': `${OVERVIEW_ROW_HEIGHT}px`
       }"
     >
+      <!--
+        编辑态底板（凹槽）。用绝对定位向外溢 8px，**不参与高度计算** ——
+        底板一进文档流就会把页面撑高，进出编辑态时滚动条就会闪。
+        网格线距底板外沿因此是 6(PAD) + 8 = 14px，四边严格相等。
+      -->
+      <div v-if="editing" class="ov-board" aria-hidden="true"></div>
+
       <!--
         网格线用 SVG 画，位置由公式算出，不用 CSS 背景平铺。
         平铺是按小数像素重复的，宽度会累积舍入成「77 / 78 / 78 / 77」；
@@ -541,30 +643,57 @@ function setDaysStyle(value: OverviewDaysStyle): void {
       </BlockFrame>
     </div>
 
-    <!-- 添加块 -->
-    <div v-if="addOpen && editing" class="ov-pop ov-add">
-      <p class="ov-pop__title">{{ t('overview.edit.addTitle') }}</p>
-      <button v-for="id in missingBlocks" :key="id" class="ov-pop__row" @click="appendBlock(id)">
-        {{ t(BLOCK_META[id].titleKey) }}
-      </button>
-      <p v-if="!missingBlocks.length" class="ov-empty">{{ t('overview.edit.addEmpty') }}</p>
-    </div>
-
     <!-- 块格式 -->
     <div
       v-if="popover.open && popoverBlock && popoverMeta"
+      :key="popover.id ?? 'none'"
       class="ov-pop ov-format"
       :style="{ top: `${popover.top}px`, left: `${popover.left}px` }"
     >
-      <p class="ov-pop__title">{{ t('overview.edit.density') }}</p>
-      <div class="ov-seg">
-        <button :class="{ 'is-on': popoverBlock.density === 'compact' }" @click="setDensity('compact')">
-          {{ t('overview.edit.densityCompact') }}
-        </button>
-        <button :class="{ 'is-on': popoverBlock.density === 'detailed' }" @click="setDensity('detailed')">
-          {{ t('overview.edit.densityDetailed') }}
-        </button>
-      </div>
+      <p class="ov-pop__title">{{ t('overview.edit.title') }}</p>
+      <el-input
+        class="ov-pop__field"
+        size="small"
+        :model-value="popoverBlock.title ?? ''"
+        :maxlength="OVERVIEW_TITLE_MAX"
+        :placeholder="t(BLOCK_META[popoverBlock.id].titleKey)"
+        @update:model-value="(value: string) => setTitle(value)"
+      />
+
+      <template v-if="popoverMeta.caps.includes('density')">
+        <p class="ov-pop__title">{{ t('overview.edit.density') }}</p>
+        <div class="ov-seg">
+          <button
+            :class="{ 'is-on': popoverBlock.density === 'compact' }"
+            @click="setDensity('compact')"
+          >
+            {{ t('overview.edit.densityCompact') }}
+          </button>
+          <button
+            :class="{ 'is-on': popoverBlock.density === 'detailed' }"
+            @click="setDensity('detailed')"
+          >
+            {{ t('overview.edit.densityDetailed') }}
+          </button>
+        </div>
+      </template>
+
+      <template v-if="popoverMeta.caps.includes('items')">
+        <p class="ov-pop__title">{{ t('overview.edit.items') }}</p>
+        <!-- 文字走 el-checkbox 自己的标签槽：外面再包一层 <label> 就是嵌套标签，
+             一次点击会被浏览器转发两遍，勾选状态来回跳 -->
+        <div class="ov-checks">
+          <el-checkbox
+            v-for="item in QUICK_ITEMS"
+            :key="item"
+            :model-value="shownItems.includes(item)"
+            :disabled="isOnlyItem(item)"
+            @update:model-value="toggleItem(item)"
+          >
+            {{ t(QUICK_ITEM_LABEL[item]) }}
+          </el-checkbox>
+        </div>
+      </template>
 
       <template v-if="popoverMeta.caps.includes('date')">
         <p class="ov-pop__title">{{ t('overview.edit.dateStyle') }}</p>

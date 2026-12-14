@@ -123,7 +123,7 @@ export const messages = {
         total: '全部',
         enabled: '已启用',
         nearest: '最近的到期',
-        passed: '已过去'
+        all: '查看全部'
       },
       upcoming: {
         empty: '没有已启用的倒数日',
@@ -131,13 +131,10 @@ export const messages = {
       },
       hotkey: {
         none: '未设置',
-        hint: '按下快捷键可以显示或隐藏桌面卡片；托盘右键还有更多开关。',
-        edit: '修改快捷键'
+        hint: '显示 / 隐藏桌面卡片'
       },
       guide: {
-        text: '忘记了某个功能在哪，可以按原步骤再走一遍引导。',
-        short: '按原步骤再看一遍引导。',
-        button: '重新查看引导'
+        short: '忘了功能在哪？再看一遍引导'
       },
       edit: {
         enter: '编辑布局',
@@ -152,6 +149,8 @@ export const messages = {
         tip: '拖动左上角的把手换位置，拖右下角改大小。Alt + 方向键可以一格一格移动。',
         drag: '拖动换位置',
         format: '格式与密度',
+        title: '标题',
+        items: '显示项',
         remove: '从总览移除',
         resize: '拖动改大小',
         density: '密度',
@@ -760,7 +759,7 @@ export const messages = {
         total: 'Total',
         enabled: 'Enabled',
         nearest: 'Nearest',
-        passed: 'Passed'
+        all: 'View all'
       },
       upcoming: {
         empty: 'No enabled countdowns',
@@ -768,13 +767,10 @@ export const messages = {
       },
       hotkey: {
         none: 'Not set',
-        hint: 'Press the hotkey to show or hide the desktop card; the tray menu has more switches.',
-        edit: 'Change hotkey'
+        hint: 'Show / hide the desktop card'
       },
       guide: {
-        text: 'Forgot where something lives? Run the walkthrough again from the start.',
-        short: 'Run the walkthrough again.',
-        button: 'Replay walkthrough'
+        short: 'Forgot where something lives? Run the walkthrough again'
       },
       edit: {
         enter: 'Edit layout',
@@ -790,6 +786,8 @@ export const messages = {
         tip: 'Drag the handle at the top-left to move, drag the bottom-right corner to resize. Alt + arrow keys move one cell.',
         drag: 'Drag to move',
         format: 'Format & density',
+        title: 'Title',
+        items: 'Shown items',
         remove: 'Remove from overview',
         resize: 'Drag to resize',
         density: 'Density',

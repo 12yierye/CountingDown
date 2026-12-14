@@ -35,6 +35,33 @@ export type OverviewDensity = 'compact' | 'detailed'
 export type OverviewDateStyle = 'zh' | 'dash' | 'day-only'
 export type OverviewDaysStyle = 'phrase' | 'number' | 'bare'
 
+/**
+ * 「常用开关」块可配置的条目。
+ *
+ * 四个开关 + 两个去处，用户只留自己常用的（例如不装开机自启的人根本用不到那条）。
+ * 顺序是固定的：这是「留哪些」，不是「怎么排」—— 拖动排序会让这个浮层变成列表编辑器。
+ */
+export type QuickItemId = 'showWidget' | 'alwaysOnTop' | 'startAtLogin' | 'notify' | 'snap' | 'backup'
+
+export const QUICK_ITEMS: QuickItemId[] = [
+  'showWidget',
+  'alwaysOnTop',
+  'startAtLogin',
+  'notify',
+  'snap',
+  'backup'
+]
+
+/** 条目的标题，快捷键块与格式浮层共用一份映射，避免两处各写一遍 key */
+export const QUICK_ITEM_LABEL: Record<QuickItemId, string> = {
+  showWidget: 'overview.quick.showWidget',
+  alwaysOnTop: 'integration.trayAlwaysOnTop',
+  startAtLogin: 'integration.trayStartup',
+  notify: 'overview.quick.notify',
+  snap: 'overview.quick.snap',
+  backup: 'overview.quick.backup'
+}
+
 export interface OverviewBlockFormat {
   dateStyle?: OverviewDateStyle
   weekday?: 'inherit' | 'show' | 'hide'
@@ -49,6 +76,10 @@ export interface OverviewBlock {
   h: number
   density: OverviewDensity
   format: OverviewBlockFormat
+  /** 自定义标题；留空则用 BLOCK_META 里的默认标题 */
+  title?: string
+  /** 仅 quick 块：要显示哪几条开关 / 去处。缺省 = 全部 */
+  items?: QuickItemId[]
 }
 
 export interface OverviewLayout {
@@ -64,7 +95,7 @@ export interface OverviewBlockMeta {
   defaultW: number
   defaultH: number
   /** 该块支持哪些格式参数；没有列出的项在齿轮里不出现 */
-  caps: Array<'date' | 'weekday' | 'days'>
+  caps: Array<'date' | 'weekday' | 'days' | 'items' | 'density'>
   /** status 是总览唯一的「显示/隐藏卡片」入口，删掉它总览就残了 */
   removable: boolean
 }
@@ -77,7 +108,7 @@ export const BLOCK_META: Record<OverviewBlockId, OverviewBlockMeta> = {
     minH: 3,
     defaultW: 12,
     defaultH: 3,
-    caps: ['date', 'days'],
+    caps: ['density', 'date', 'days'],
     removable: false
   },
   list: {
@@ -87,17 +118,17 @@ export const BLOCK_META: Record<OverviewBlockId, OverviewBlockMeta> = {
     minH: 2,
     defaultW: 7,
     defaultH: 3,
-    caps: ['date', 'weekday', 'days'],
+    caps: ['density', 'date', 'weekday', 'days'],
     removable: true
   },
   quick: {
     id: 'quick',
     titleKey: 'overview.block.quick',
     minW: 4,
-    minH: 3,
+    minH: 2,
     defaultW: 5,
     defaultH: 3,
-    caps: [],
+    caps: ['items'],
     removable: true
   },
   stats: {
@@ -107,7 +138,8 @@ export const BLOCK_META: Record<OverviewBlockId, OverviewBlockMeta> = {
     minH: 2,
     defaultW: 4,
     defaultH: 2,
-    caps: ['date'],
+    // 统计块只读数字 + 一个去处，日期样式与密度都不起作用，齿轮里就不摆这些空控件
+    caps: [],
     removable: true
   },
   upcoming: {
@@ -117,7 +149,7 @@ export const BLOCK_META: Record<OverviewBlockId, OverviewBlockMeta> = {
     minH: 2,
     defaultW: 6,
     defaultH: 2,
-    caps: ['date', 'days'],
+    caps: ['density', 'date', 'days'],
     removable: true
   },
   hotkey: {
@@ -326,7 +358,7 @@ export function addBlock(layout: OverviewLayout, id: OverviewBlockId): OverviewL
 export function updateBlock(
   layout: OverviewLayout,
   id: OverviewBlockId,
-  patch: Partial<Pick<OverviewBlock, 'density' | 'format'>>
+  patch: Partial<Pick<OverviewBlock, 'density' | 'format' | 'title' | 'items'>>
 ): OverviewLayout {
   return {
     ...layout,
@@ -360,7 +392,7 @@ export function sanitizeLayout(input: unknown): OverviewLayout {
     seen.add(id)
     const meta = BLOCK_META[id]
     const w = clampInt(entry?.w, meta.minW, OVERVIEW_COLUMNS, meta.defaultW)
-    blocks.push({
+    const block: OverviewBlock = {
       id,
       x: clampInt(entry?.x, 0, OVERVIEW_COLUMNS - w, 0),
       y: clampInt(entry?.y, 0, 200, 0),
@@ -368,7 +400,12 @@ export function sanitizeLayout(input: unknown): OverviewLayout {
       h: clampInt(entry?.h, meta.minH, OVERVIEW_MAX_ROWS, meta.defaultH),
       density: entry?.density === 'compact' ? 'compact' : 'detailed',
       format: sanitizeFormat(entry?.format)
-    })
+    }
+    const title = sanitizeTitle(entry?.title)
+    if (title) block.title = title
+    const items = sanitizeItems(entry?.items)
+    if (items) block.items = items
+    blocks.push(block)
   }
 
   // 状态卡不可移除：文件里没有就补一块，否则总览失去显示/隐藏入口
@@ -376,6 +413,26 @@ export function sanitizeLayout(input: unknown): OverviewLayout {
     blocks.unshift(makeBlock('status', 0, 0, { w: 12, h: 3 }))
   }
   return { version: 1, blocks: compactBlocks(blocks) }
+}
+
+/** 标题：去空白、限长；空串视为「用默认标题」而不是留一个空壳标题 */
+export const OVERVIEW_TITLE_MAX = 24
+
+function sanitizeTitle(input: unknown): string | undefined {
+  if (typeof input !== 'string') return undefined
+  const text = input.trim().replace(/\s+/g, ' ').slice(0, OVERVIEW_TITLE_MAX)
+  return text || undefined
+}
+
+/**
+ * 显示项：只保留已知条目、去重、按固定顺序排。
+ * 返回 undefined 表示「没配过 = 全显示」；配成空数组时也回退成全部 ——
+ * 一个什么都不显示的空壳块没有存在意义，导入坏文件也不该造出这种块。
+ */
+function sanitizeItems(input: unknown): QuickItemId[] | undefined {
+  if (!Array.isArray(input)) return undefined
+  const picked = QUICK_ITEMS.filter((id) => input.indexOf(id) >= 0)
+  return picked.length ? picked : undefined
 }
 
 function sanitizeFormat(input: unknown): OverviewBlockFormat {

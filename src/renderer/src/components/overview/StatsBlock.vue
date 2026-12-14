@@ -7,7 +7,7 @@ import { computeCountdown, resolveTarget } from '@shared/defaults'
 import type { OverviewBlock } from '@/settings/overviewLayout'
 
 const props = defineProps<{ config: AppConfig; block: OverviewBlock }>()
-defineEmits<{ (event: 'go', id: string): void }>()
+const emit = defineEmits<{ (event: 'go', id: string): void }>()
 
 const { t } = useI18n()
 
@@ -25,8 +25,7 @@ const stats = computed(() => {
     total: items.value.length,
     enabled: items.value.filter((item) => item.enabled).length,
     nearest: nearest ? nearest.item.name || t('editor.unnamed') : '—',
-    nearestDays: nearest ? t('list.future', { days: nearest.result.days }) : '',
-    passed: views.filter((entry) => entry.result.state === 'past').length
+    nearestDays: nearest ? t('list.future', { days: nearest.result.days }) : ''
   }
 })
 </script>
@@ -41,13 +40,18 @@ const stats = computed(() => {
       <span class="ov-stat__value">{{ stats.enabled }}</span>
       <span class="ov-stat__label">{{ t('overview.stats.enabled') }}</span>
     </div>
-    <div class="ov-stat ov-stat--wide">
+    <div class="ov-stat">
       <span class="ov-stat__value ov-stat__value--text">{{ stats.nearest }}</span>
       <span class="ov-stat__label">{{ stats.nearestDays || t('overview.stats.nearest') }}</span>
     </div>
-    <div v-if="block.density === 'detailed'" class="ov-stat">
-      <span class="ov-stat__value">{{ stats.passed }}</span>
-      <span class="ov-stat__label">{{ t('overview.stats.passed') }}</span>
-    </div>
+
+    <!--
+      最后一格不是数字而是「去哪」：统计块原来四个数字看完就没下文。
+      2×2 刚好铺满默认的 4×2 卡片，不用把网格撑到第三行再被裁掉。
+    -->
+    <button class="ov-stat ov-stat--link" @click="emit('go', 'list')">
+      <span class="ov-stat__label">{{ t('overview.stats.all') }}</span>
+      <el-icon :size="12"><ArrowRight /></el-icon>
+    </button>
   </div>
 </template>

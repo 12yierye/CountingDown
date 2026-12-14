@@ -53,6 +53,10 @@ html[data-theme='graphite'] {
   --cd-s3: #20252b;
   --cd-s4: #2a3038;
 
+  /* 凹槽：比页面再低一档，总览编辑态的底板用它 —— 深底上再深的余量很小，
+     所以只取一档，多一档就和纯黑撞上了 */
+  --cd-sink: #06070a;
+
   --cd-ink-1: #d8dce2;
   --cd-ink-2: #9aa2ae;
   --cd-ink-3: #6b7380;
@@ -84,6 +88,9 @@ html[data-theme='oled'] {
   --cd-s2: #0f1113;
   --cd-s3: #17191c;
   --cd-s4: #212428;
+
+  /* 纯黑已经到底了，凹槽只能反过来：比页面亮一档、仍比卡片暗，靠描边浮出来 */
+  --cd-sink: #050607;
 
   --cd-ink-1: #d8dce2;
   --cd-ink-2: #9aa2ae;
@@ -117,6 +124,9 @@ html[data-theme='warm'] {
   --cd-s3: #241f1c;
   --cd-s4: #2f2925;
 
+  /* 凹槽：暖灰同款，往下压一档，色相不偏 */
+  --cd-sink: #090807;
+
   --cd-ink-1: #ded7cf;
   --cd-ink-2: #a9a096;
   --cd-ink-3: #7b7269;
@@ -147,6 +157,9 @@ html[data-theme='light'] {
   --cd-s2: #f4f6f8;
   --cd-s3: #ebedf1;
   --cd-s4: #dfe3e9;
+
+  /* 浅色主题的凹槽不能压太狠：比页面低一档就够了，卡片仍是纯白浮在上面 */
+  --cd-sink: #e4e7eb;
 
   --cd-ink-1: #2b3138;
   --cd-ink-2: #545c68;
@@ -951,6 +964,10 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+  /* 「关于」在 .settings-nav__tail 里是普通 button（inline-block），不撑满时
+     比上面那些 flex 子项窄一截。宽度写死成 100% + border-box，两处才对得齐。 */
+  width: 100%;
+  box-sizing: border-box;
   padding: 9px var(--cd-sp-3);
   border-radius: var(--cd-r-md);
   border: none;
@@ -1260,11 +1277,7 @@ body {
   margin-left: 0;
 }
 
-.ov-tip {
-  margin: 0 0 10px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
+/* 编辑提示以前在网格上方占一行，进出编辑态会多出 26px —— 已改成按钮的 tooltip */
 
 .ov-grid {
   position: relative;
@@ -1274,14 +1287,40 @@ body {
 }
 
 /**
- * 编辑态网格线：由 OverviewPanel 用 SVG 按公式逐条画，这里只管观感。
+ * 编辑态：底板 + 网格线 + 等高补偿。
  *
- * 不用 CSS 背景平铺的理由：`background-size` 用百分比时浏览器按小数像素重复，
- * 宽度累积舍入后会出现「有的格 77px、有的格 78px」；而且第一根线固定在 0 处，
- * 容器左上角就贴线了。改成矢量线以后，每格宽窄一致、四边留白恒等于 --ov-pad。
+ * 1) 底板 `.ov-board` 绝对定位向外溢 `--ov-board-bleed`，不进文档流 ——
+ *    网格线因此距底板外沿 6(PAD) + 8(bleed) = 14px，四边严格相等，底板不贴线；
+ *    线在底板里居中，底板本身左右对称，所以线在容器里也是居中的。
+ * 2) `margin-bottom: -2 * PAD`：编辑态 pad 由 0 变 6，网格盒子比视图态高出 12px。
+ *    不抵掉这 12px，内容总高就会变，原本没有滚动条的窗口进出编辑态会闪出滚动条。
+ *    抵掉之后「进出编辑态 = 页高不变」，滚动条该有就有、该没有就不会冒出来。
  */
 .ov-grid.is-editing {
   border-radius: var(--cd-r-md);
+  margin-bottom: calc(var(--ov-pad) * -2);
+}
+
+/* 底板：凹槽色 + 比网格线更强一档的描边，层级是「底板 > 线 > 无」 */
+.ov-board {
+  position: absolute;
+  inset: -8px;
+  z-index: 0;
+  border: 1px solid var(--cd-line-strong);
+  border-radius: var(--cd-r-md);
+  background: var(--cd-sink);
+  box-shadow: inset 0 1px 0 rgb(0 0 0 / 30%);
+  pointer-events: none;
+  animation: ov-board-in 0.16s ease;
+}
+
+@keyframes ov-board-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .ov-lines {
@@ -1293,9 +1332,17 @@ body {
   overflow: visible;
 }
 
+/*
+ * 线色用 `--cd-line` 而不是 `--cd-line-soft`：浅色主题的 line-soft(#e7e9ed) 和
+ * 凹槽色(#e4e7eb) 几乎同色，线会直接消失。line 在四套主题里都和凹槽差一档。
+ *
+ * `shape-rendering: crispEdges`：1px 线落在整数坐标上会跨两个半像素、被抗锯齿
+ * 混合成 50% 亮度，看起来像"没画"。对齐设备像素后同样是 1px，但颜色是满的。
+ */
 .ov-lines line {
-  stroke: var(--cd-line-soft);
+  stroke: var(--cd-line);
   stroke-width: 1;
+  shape-rendering: crispEdges;
 }
 
 .ov-grid__cell {
@@ -1362,6 +1409,20 @@ body {
 .ov-block.is-editing {
   border-color: var(--cd-ink-4);
   border-style: dashed;
+  /* 整张卡都是拖动面：光标要说清楚「这里按下去是移动块，不是点开关」 */
+  cursor: grab;
+  user-select: none;
+}
+
+/**
+ * 编辑态锁住卡内一切交互。
+ *
+ * 拖卡片时指针正好压在开关上，误触一次就改了配置 —— 所以内容区直接 pointer-events: none
+ * （BlockFrame 上还有 inert，连 Tab 焦点和悬停提示一起挡掉）。
+ * 编辑工具（齿轮 / 移除 / 缩放柄）在内容区之外，不受影响。
+ */
+.ov-block.is-editing .ov-block__body {
+  pointer-events: none;
 }
 
 /* 拖起来的那一块：抬起来一点，和下面的预测框区分开 */
@@ -1696,6 +1757,8 @@ body {
 
 /* ----------------------------------- 统计 ----------------------------------- */
 
+/* --------------------------------- 统计 --------------------------------- */
+
 .ov-stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1711,10 +1774,6 @@ body {
   border-radius: var(--cd-r-sm);
   background: var(--cd-s2);
   min-width: 0;
-}
-
-.ov-stat--wide {
-  grid-column: span 2;
 }
 
 .ov-stat__value {
@@ -1737,6 +1796,34 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 统计块最后一格：不是数字而是「去哪」，和「已过去」并排正好填满网格 */
+.ov-stat--link {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border: 1px solid var(--cd-line-soft);
+  background: transparent;
+  color: var(--cd-ink-2);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.ov-stat--link:hover {
+  border-color: var(--cd-line);
+  background: var(--cd-s3);
+  color: var(--cd-ink-1);
+}
+
+.ov-stat--link .ov-stat__label {
+  color: inherit;
+  font-size: 12px;
 }
 
 /* --------------------------------- 接下来到期 --------------------------------- */
@@ -1791,14 +1878,59 @@ body {
   text-overflow: ellipsis;
 }
 
+/* ------------------------------- 整卡可点 ------------------------------- */
+
+/**
+ * 「整张卡就是一个入口」的块共用这套外壳：快捷键、使用引导。
+ * 它们原来是「一段说明 + 一颗小按钮」，说明比按钮还抢眼；现在卡片本体就是按钮，
+ * 说明降级成一行提示，右侧箭头告诉你这里能进去。
+ */
+.ov-card-link {
+  display: flex;
+  /* 内容区是纵向 flex：卡片按钮要吃掉整格高度，否则 h>1 时按钮只包住文字，
+     点击热区只剩中间一条，看着像「卡片点了没反应」 */
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--cd-r-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ov-card-link:focus-visible {
+  outline: 2px solid var(--cd-ink-3);
+  outline-offset: 2px;
+}
+
+.ov-card-link__go {
+  flex: none;
+  align-self: center;
+  color: var(--cd-ink-4);
+  transition:
+    transform 0.15s ease,
+    color 0.15s ease;
+}
+
+.ov-card-link:hover .ov-card-link__go {
+  color: var(--cd-ink-2);
+  transform: translateX(2px);
+}
+
 /* ---------------------------------- 快捷键 ---------------------------------- */
 
+/* 两行：上面 kbd、下面一行提示；箭头在右侧竖跨两行 */
 .ov-hotkey {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  justify-content: center;
-  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 4px;
 }
 
 .ov-hotkey__key kbd {
@@ -1817,29 +1949,33 @@ body {
   margin: 0;
   font-size: 12px;
   color: var(--el-text-color-secondary);
-  line-height: 1.5;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-hotkey .ov-card-link__go {
+  grid-column: 2;
+  grid-row: 1 / span 2;
 }
 
 /* ---------------------------------- 使用引导 ---------------------------------- */
 
 .ov-guide {
-  display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 0;
+  gap: 10px;
 }
 
 .ov-guide__text {
   flex: 1;
-  margin: 0;
   font-size: 12.5px;
   color: var(--el-text-color-secondary);
   line-height: 1.5;
 }
 
-.ov-guide .el-button {
-  margin-left: 0;
-  flex: none;
+.ov-guide:hover .ov-guide__text {
+  color: var(--cd-ink-1);
 }
 
 /* ---------------------------------- 浮层 ---------------------------------- */
@@ -1860,15 +1996,62 @@ body {
   border-radius: var(--cd-r-md);
   background: var(--cd-s2);
   box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
+  /* 展开动画：从锚点那一侧长出来。切换块时靠 :key 换实例重放 */
+  animation: ov-pop-in 0.16s cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+
+@keyframes ov-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/**
+ * 「添加块」按钮和它的菜单。
+ *
+ * 菜单必须挂在按钮身上：按钮在顶栏（Teleport 到 #ov-toolbar-slot），
+ * 菜单以前写在内容区的 `.ov` 里，两个坐标系不一致，结果落在网格右上方、
+ * 和按钮脱开一截。现在按钮外包一层 relative，菜单以它的右下角为锚点。
+ */
+.ov-add-wrap {
+  position: relative;
+  display: inline-flex;
 }
 
 .ov-add {
+  top: calc(100% + 6px);
   right: 0;
-  top: 34px;
+  transform-origin: 100% 0;
 }
 
 .ov-format {
   position: fixed;
+  transform-origin: 0 0;
+}
+
+/* 标题输入框：与下面的分段控件保持同一套间距 */
+.ov-pop__field {
+  margin-bottom: 10px;
+}
+
+/* 显示项：一行一条，紧凑排开，不做成卡片 */
+.ov-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.ov-checks .el-checkbox {
+  height: 20px;
+  margin-right: 0;
+  font-size: 12.5px;
+  --el-checkbox-font-size: 12.5px;
 }
 
 .ov-pop__title {

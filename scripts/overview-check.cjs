@@ -226,14 +226,50 @@ app.whenReady().then(async () => {
   )
 
   // 3) 编辑态：把手 / 移除 / 添加 / 网格底纹
+  // 进出编辑态前后各量一次内容总高：两者必须一模一样，否则就是「一编辑就冒出滚动条」。
+  // 量之前先把过渡/动画关掉 —— 窗口不在前台时 Chromium 会冻结它们，抓到的是首帧，
+  // 网格高度会停在视图态的值上，断言就成了假阳性。
+  await win.webContents.insertCSS(
+    '*, *::before, *::after { animation: none !important; transition: none !important; }'
+  ).then((key) => {
+    // 后面要验浮层动画，届时得把这层「冻结」撤掉
+    global.__noMotionCss = key
+  })
+  const flowOf = () =>
+    jsonIn(
+      win,
+      `(function(){var c=document.querySelector('.settings-content');
+        var ov=document.querySelector('.ov');
+        var g=document.querySelector('.ov-grid');
+        if(!c||!ov||!g)return null;
+        var cs=getComputedStyle(g);
+        return {scrollH:c.scrollHeight, clientH:c.clientHeight,
+                hasBar:c.scrollHeight>c.clientHeight,
+                ovH:Math.round(ov.getBoundingClientRect().height*10)/10,
+                gridH:Math.round(g.getBoundingClientRect().height*10)/10,
+                gridMarginBottom:cs.marginBottom}})()`
+    )
+  const flowBeforeEdit = await flowOf()
   await evalIn(win, `document.querySelector('#ov-toolbar-slot .el-button').click()`)
   await wait(600)
+  const flowInEdit = await flowOf()
+  write(
+    'scrollEdit=' +
+      JSON.stringify({
+        before: flowBeforeEdit,
+        inEdit: flowInEdit,
+        // 内容总高（.ov 的流高度）必须相等：这是「滚动条状态不变」的充要条件
+        flowSame: !!(flowBeforeEdit && flowInEdit && flowBeforeEdit.ovH === flowInEdit.ovH),
+        barSame: !!(flowBeforeEdit && flowInEdit && flowBeforeEdit.hasBar === flowInEdit.hasBar)
+      })
+  )
   write(
     'editMode=' +
       JSON.stringify(
         await jsonIn(
           win,
-          `({tips: !!document.querySelector('.ov-tip'),
+          `({tipTooltip: !!document.querySelector('.ov-tip'),
+             board: !!document.querySelector('.ov-board'),
              grips: document.querySelectorAll('.ov-block__grip').length,
              handles: document.querySelectorAll('.ov-block__resize').length,
              tools: document.querySelectorAll('.ov-block__tool').length,
@@ -284,6 +320,18 @@ app.whenReady().then(async () => {
                       left:dist(r.left-g.left,v), right:dist(r.right-g.left,v),
                       top:dist(r.top-g.top,h), bottom:dist(r.bottom-g.top,h)};
             });
+            // 底板外沿到最近一条线的距离：四边必须相等，且明显大于 PAD（底板不贴线）
+            var board=document.querySelector('.ov-board');
+            var boardPad=null;
+            if(board){
+              var br=board.getBoundingClientRect();
+              boardPad={
+                left:Math.round((v[0]-(br.left-g.left))*10)/10,
+                right:Math.round(((br.right-g.left)-v[v.length-1])*10)/10,
+                top:Math.round((h[0]-(br.top-g.top))*10)/10,
+                bottom:Math.round(((br.bottom-g.top)-h[h.length-1])*10)/10
+              };
+            }
             return {pad:pad, col:Math.round(col*100)/100, gap:gap,
                     vCount:v.length, hCount:h.length,
                     colSpread:spread(cols), seamSpread:spread(seams),
@@ -291,6 +339,7 @@ app.whenReady().then(async () => {
                     rightPad:Math.round((g.width-v[v.length-1])*10)/10,
                     topPad:Math.round(h[0]*10)/10,
                     bottomPad:Math.round((g.height-h[h.length-1])*10)/10,
+                    boardPad:boardPad,
                     blockInsets:blocks};
           })()`
         )
@@ -615,6 +664,312 @@ app.whenReady().then(async () => {
              hasEditor: !!document.querySelector('.cd-editor')})`
         )
       )
+  )
+
+  // 9) 撤销按钮：总览页一律不显示（总览的布局改动不进撤销栈，按钮只会误导），
+  //    别的页照旧。先在「桌面与窗口」页造一条真撤销记录，再回总览看按钮有没有消失。
+  const topbarButtons = () =>
+    jsonIn(
+      win,
+      `[].slice.call(document.querySelectorAll('.settings-topbar__actions .el-button'))
+        .map(function(b){return b.textContent.trim()})`
+    )
+
+  await evalIn(win, `document.querySelector('[data-mode="settings"]').click()`)
+  await wait(500)
+  await evalIn(win, `document.querySelector('[data-nav="behavior"]').click()`)
+  await wait(700)
+  const madeUndo = await evalIn(
+    win,
+    `(function(){var s=document.querySelector('.settings-content .el-switch');
+      if(!s)return 'missing';
+      s.click(); return 'ok'})()`
+  )
+  await wait(700)
+  const undoOnSettings = await topbarButtons()
+
+  await evalIn(win, `document.querySelector('[data-mode="main"]').click()`)
+  await wait(500)
+  await evalIn(win, `document.querySelector('[data-nav="overview"]').click()`)
+  await wait(700)
+  const undoOnOverview = await topbarButtons()
+
+  write(
+    'undoButton=' +
+      JSON.stringify({
+        madeUndo,
+        onSettings: undoOnSettings,
+        onOverview: undoOnOverview,
+        overviewHasUndo: undoOnOverview.indexOf('撤销') >= 0,
+        settingsHasUndo: undoOnSettings.indexOf('撤销') >= 0
+      })
+  )
+
+  // 10) 本轮界面改进：导航等宽 / 快捷项可关 / 块标题可改 / 编辑态锁交互 / 整卡可拖
+  // 导航「关于」只在主界面模式挂着，所以在主界面里比宽度
+  write(
+    'navWidth=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `(function(){var w=function(sel){var n=document.querySelector(sel);
+              return n?Math.round(n.getBoundingClientRect().width*10)/10:null};
+            return {about:w('[data-nav="about"]'), overview:w('[data-nav="overview"]'),
+                    list:w('[data-nav="list"]')}})()`
+        )
+      )
+  )
+
+  await evalIn(win, `document.querySelector('[data-nav="overview"]').click()`)
+  await wait(600)
+  const enterEdit = await evalIn(
+    win,
+    `(function(){var bs=[].slice.call(document.querySelectorAll('#ov-toolbar-slot .el-button'));
+      var hit=bs.filter(function(b){return b.textContent.trim()==='编辑布局'})[0];
+      if(hit)hit.click(); return hit?'ok':'missing'})()`
+  )
+  await wait(700)
+  // 几何量测都做完了，撤掉「冻结动效」，后面要验浮层动画
+  if (global.__noMotionCss) {
+    await win.webContents.removeInsertedCSS(global.__noMotionCss)
+    global.__noMotionCss = null
+    await wait(200)
+  }
+  // 导入布局里没有 quick 块，先补回来，后面的快捷项 / 标题 / 拖动都在它身上测
+  await evalIn(
+    win,
+    `(function(){var bs=[].slice.call(document.querySelectorAll('#ov-toolbar-slot .el-button'));
+      var hit=bs.filter(function(b){return b.textContent.trim()==='添加块'})[0];
+      if(hit)hit.click(); return hit?'ok':'missing'})()`
+  )
+  await wait(400)
+  write(
+    'popAnim=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `(function(){var add=document.querySelector('.ov-add');
+            if(!add)return {open:false};
+            var bs=[].slice.call(document.querySelectorAll('#ov-toolbar-slot .el-button'));
+            var btn=bs.filter(function(b){return b.textContent.trim()==='添加块'})[0];
+            var a=add.getBoundingClientRect();
+            var b=btn?btn.getBoundingClientRect():null;
+            // 菜单必须以按钮右下角为锚点：右边缘对齐、上沿在按钮下方 6px
+            return {open:true, anim:getComputedStyle(add).animationName,
+                    gapX: b?Math.round((b.right-a.right)*10)/10:null,
+                    gapY: b?Math.round((a.top-b.bottom)*10)/10:null}})()`
+        )
+      )
+  )
+  await evalIn(
+    win,
+    `(function(){var rows=[].slice.call(document.querySelectorAll('.ov-add .ov-pop__row'));
+      var hit=rows.filter(function(b){return b.textContent.trim()==='常用开关'})[0];
+      if(hit)hit.click(); return hit?'ok':'missing'})()`
+  )
+  await wait(700)
+  write('enterEdit=' + enterEdit)
+
+  // 10a) 快捷项可关：齿轮里取消「开机自启」
+  await evalIn(
+    win,
+    `(function(){var g=document.querySelector('[data-block="quick"] .ov-block__tool');
+      if(g)g.click(); return g?'ok':'missing'})()`
+  )
+  await wait(500)
+  write(
+    'popFormat=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `(function(){var p=document.querySelector('.ov-format');
+            return {open:!!p,
+                    anim:p?getComputedStyle(p).animationName:null,
+                    titleField:!!(p&&p.querySelector('.ov-pop__field input')),
+                    checks:p?[].slice.call(p.querySelectorAll('.ov-checks .el-checkbox')).map(function(c){return c.textContent.trim()}):[]}})()`
+        )
+      )
+  )
+  const quickBefore = await jsonIn(
+    win,
+    `[].slice.call(document.querySelectorAll('[data-block="quick"] .ov-switch')).map(function(r){return r.textContent.trim()})`
+  )
+  await evalIn(
+    win,
+    `(function(){var rows=[].slice.call(document.querySelectorAll('.ov-checks .el-checkbox'));
+      var hit=rows.filter(function(r){return r.textContent.indexOf('开机')>=0})[0];
+      if(!hit)return 'missing'; hit.click(); return 'ok'})()`
+  )
+  await wait(600)
+  const quickAfter = await jsonIn(
+    win,
+    `[].slice.call(document.querySelectorAll('[data-block="quick"] .ov-switch')).map(function(r){return r.textContent.trim()})`
+  )
+  const layoutItems = await jsonIn(
+    win,
+    `(function(){var raw=localStorage.getItem('cd.overview.layout');
+      if(!raw)return null;
+      var l=JSON.parse(raw);
+      var q=(l.blocks||[]).filter(function(b){return b.id==='quick'})[0];
+      return q?q.items||null:null})()`
+  )
+  write(
+    'quickItems=' +
+      JSON.stringify({ before: quickBefore, after: quickAfter, persisted: layoutItems })
+  )
+
+  // 10b) 块标题可改：写进输入框，块头跟着变
+  await evalIn(
+    win,
+    `(function(){var inp=document.querySelector('.ov-pop__field input');
+      if(!inp)return 'missing';
+      var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+      setter.call(inp,'我的开关');
+      inp.dispatchEvent(new Event('input',{bubbles:true}));
+      return 'ok'})()`
+  )
+  await wait(600)
+  write(
+    'blockTitle=' +
+      JSON.stringify({
+        head: await evalIn(
+          win,
+          `(document.querySelector('[data-block="quick"] .ov-block__title')||{}).textContent||''`
+        ),
+        persisted: await jsonIn(
+          win,
+          `(function(){var raw=localStorage.getItem('cd.overview.layout');
+            if(!raw)return null;
+            var q=(JSON.parse(raw).blocks||[]).filter(function(b){return b.id==='quick'})[0];
+            return q?q.title||null:null})()`
+        )
+      })
+  )
+
+  // 10c) 编辑态锁交互：真实鼠标点卡片里的开关，必须毫无反应
+  // 先把卡片滚进视口 —— 鼠标事件落在视口外等于没点，断言会假阳性
+  await evalIn(
+    win,
+    `(function(){var c=document.querySelector('[data-block="quick"]');
+      if(c)c.scrollIntoView({block:'center'});return !!c})()`
+  )
+  await wait(400)
+  await evalIn(win, `document.body.click()`)
+  await wait(300)
+  const hitPoint = await jsonIn(
+    win,
+    `(function(){var s=document.querySelector('[data-block="quick"] .ov-switch .el-switch');
+      if(!s)return null;
+      var r=s.getBoundingClientRect();
+      return {x:Math.round(r.left+r.width/2), y:Math.round(r.top+r.height/2),
+              checked:s.classList.contains('is-checked')}})()`
+  )
+  const cfgBefore = await evalIn(
+    win,
+    `(async function(){var c=await window.cd.getConfig();return JSON.stringify({onTop:c.behavior.alwaysOnTop})})()`
+  )
+  if (hitPoint) {
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: hitPoint.x, y: hitPoint.y })
+    win.webContents.sendInputEvent({
+      type: 'mouseDown',
+      x: hitPoint.x,
+      y: hitPoint.y,
+      button: 'left',
+      clickCount: 1
+    })
+    win.webContents.sendInputEvent({
+      type: 'mouseUp',
+      x: hitPoint.x,
+      y: hitPoint.y,
+      button: 'left',
+      clickCount: 1
+    })
+  }
+  await wait(700)
+  const cfgAfter = await evalIn(
+    win,
+    `(async function(){var c=await window.cd.getConfig();return JSON.stringify({onTop:c.behavior.alwaysOnTop})})()`
+  )
+  write(
+    'editLock=' +
+      JSON.stringify({
+        point: hitPoint,
+        cfgBefore: JSON.parse(cfgBefore),
+        cfgAfter: JSON.parse(cfgAfter),
+        locked: cfgBefore === cfgAfter
+      })
+  )
+
+  // 10d) 整卡可拖：从卡片正中按下（不是把手）也要能移动
+  const cardCenter = await jsonIn(
+    win,
+    `(function(){var c=document.querySelector('[data-block="quick"]');
+      var r=c.getBoundingClientRect();
+      return {x:Math.round(r.left+r.width/2), y:Math.round(r.top+r.height/2),
+              top:c.style.top}})()`
+  )
+  const dragFrom = { x: cardCenter.x, y: cardCenter.y }
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: dragFrom.x, y: dragFrom.y })
+  win.webContents.sendInputEvent({
+    type: 'mouseDown',
+    x: dragFrom.x,
+    y: dragFrom.y,
+    button: 'left',
+    clickCount: 1
+  })
+  await wait(120)
+  const ghostFromCenter = await evalIn(win, `!!document.querySelector('.ov-ghost')`)
+  for (let i = 1; i <= 6; i += 1) {
+    win.webContents.sendInputEvent({
+      type: 'mouseMove',
+      x: dragFrom.x + i * 6,
+      y: dragFrom.y + i * 18
+    })
+    await wait(60)
+  }
+  win.webContents.sendInputEvent({
+    type: 'mouseUp',
+    x: dragFrom.x + 36,
+    y: dragFrom.y + 108,
+    button: 'left',
+    clickCount: 1
+  })
+  await wait(700)
+  const cardMoved = await evalIn(
+    win,
+    `(function(){var c=document.querySelector('[data-block="quick"]');
+      return {top:c.style.top, left:c.style.left}})()`
+  )
+  write(
+    'dragAnywhere=' +
+      JSON.stringify({
+        from: { top: cardCenter.top },
+        ghostOnPress: ghostFromCenter,
+        after: cardMoved,
+        moved: cardCenter.top !== cardMoved.top
+      })
+  )
+
+  // 10e) 添加块菜单：点别处要收起来（以前它一直挂着，直到再点一次按钮）
+  await evalIn(
+    win,
+    `(function(){var bs=[].slice.call(document.querySelectorAll('#ov-toolbar-slot .el-button'));
+      var hit=bs.filter(function(b){return b.textContent.trim()==='添加块'})[0];
+      if(hit && !hit.disabled) hit.click(); return hit? (hit.disabled?'disabled':'ok') : 'missing'})()`
+  )
+  await wait(400)
+  const addOpenBefore = await evalIn(win, `!!document.querySelector('.ov-add')`)
+  await evalIn(
+    win,
+    `(function(){var c=document.querySelector('[data-block]');
+      if(!c)return 'missing';
+      c.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+      return 'ok'})()`
+  )
+  await wait(300)
+  const addOpenAfter = await evalIn(win, `!!document.querySelector('.ov-add')`)
+  write(
+    'addMenu=' + JSON.stringify({ opened: addOpenBefore, closedOnOutsideClick: !addOpenAfter })
   )
 
   write('done')

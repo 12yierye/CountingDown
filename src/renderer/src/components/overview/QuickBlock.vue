@@ -9,7 +9,8 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import type { AppConfig } from '@shared/types'
-import type { OverviewBlock } from '@/settings/overviewLayout'
+import { QUICK_ITEMS, QUICK_ITEM_LABEL } from '@/settings/overviewLayout'
+import type { OverviewBlock, QuickItemId } from '@/settings/overviewLayout'
 
 const props = defineProps<{ config: AppConfig; block: OverviewBlock }>()
 const emit = defineEmits<{
@@ -18,6 +19,16 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+/**
+ * 只渲染用户勾选的条目：`items` 没配过就是全部（老布局原样可用）。
+ * 顺序固定走 QUICK_ITEMS，不按数组顺序 —— 这个浮层是「留哪些」，不是「怎么排」。
+ */
+const shown = computed<QuickItemId[]>(() => props.block.items ?? QUICK_ITEMS)
+const has = (id: QuickItemId): boolean => shown.value.indexOf(id) >= 0
+
+/** 动作区只在两个去处里至少留了一个时才出现，否则会出现一条空的分隔线 */
+const hasActions = computed(() => has('snap') || has('backup'))
 
 const widgetVisible = ref(props.config.runtime.widgetVisible)
 
@@ -60,18 +71,18 @@ function openBackup(): void {
 
 <template>
   <div class="ov-quick">
-    <label class="ov-switch">
-      <span>{{ t('overview.quick.showWidget') }}</span>
+    <label v-if="has('showWidget')" class="ov-switch">
+      <span>{{ t(QUICK_ITEM_LABEL.showWidget) }}</span>
       <el-switch :model-value="widgetVisible" size="small" @change="toggleWidget(Boolean($event))" />
     </label>
 
-    <label class="ov-switch">
-      <span>{{ t('integration.trayAlwaysOnTop') }}</span>
+    <label v-if="has('alwaysOnTop')" class="ov-switch">
+      <span>{{ t(QUICK_ITEM_LABEL.alwaysOnTop) }}</span>
       <el-switch :model-value="alwaysOnTop" size="small" @change="setAlwaysOnTop(Boolean($event))" />
     </label>
 
-    <label class="ov-switch">
-      <span>{{ t('integration.trayStartup') }}</span>
+    <label v-if="has('startAtLogin')" class="ov-switch">
+      <span>{{ t(QUICK_ITEM_LABEL.startAtLogin) }}</span>
       <el-switch
         :model-value="startAtLogin"
         size="small"
@@ -79,17 +90,17 @@ function openBackup(): void {
       />
     </label>
 
-    <label class="ov-switch">
-      <span>{{ t('overview.quick.notify') }}</span>
+    <label v-if="has('notify')" class="ov-switch">
+      <span>{{ t(QUICK_ITEM_LABEL.notify) }}</span>
       <el-switch :model-value="notify" size="small" @change="setNotify(Boolean($event))" />
     </label>
 
-    <div class="ov-quick__actions">
-      <el-button size="small" plain @click="snapCorner">
-        {{ t('overview.quick.snap') }}
+    <div v-if="hasActions" class="ov-quick__actions">
+      <el-button v-if="has('snap')" size="small" plain @click="snapCorner">
+        {{ t(QUICK_ITEM_LABEL.snap) }}
       </el-button>
-      <el-button size="small" plain @click="openBackup">
-        {{ t('overview.quick.backup') }}
+      <el-button v-if="has('backup')" size="small" plain @click="openBackup">
+        {{ t(QUICK_ITEM_LABEL.backup) }}
       </el-button>
     </div>
   </div>
