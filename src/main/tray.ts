@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { Menu, Tray, app, nativeImage } from 'electron'
 import { getConfig, updateConfig } from './config-store'
+import { setStartAtLogin } from './login-item'
 import {
   applyPosition,
   createSettingsWindow,
@@ -141,9 +142,10 @@ function buildMenu(): Menu {
       type: 'checkbox',
       checked: config.runtime.startAtLogin,
       click: (item) => {
-        updateConfig({ runtime: { startAtLogin: item.checked } })
-        if (!app.isPackaged) return
-        app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--hidden'] })
+        // 托盘和设置页走同一条路径：读回真实注册表状态，而不是相信请求值
+        const actual = setStartAtLogin(item.checked)
+        updateConfig({ runtime: { startAtLogin: actual } })
+        refreshTray()
       }
     })
   }

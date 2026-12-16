@@ -41,6 +41,7 @@ import {
 import { applyHotkey, isHotkeyRegistered, registerHotkey, unregisterHotkey } from './hotkey'
 import { createTray, destroyTray, refreshTray } from './tray'
 import { setPreviewItem } from './preview'
+import { getStartAtLogin, setStartAtLogin } from './login-item'
 import { exportConfigTo, importConfigFrom, exportJsonTextTo, importJsonTextFrom } from './backup'
 import { startReminders, stopReminders } from './reminders'
 import {
@@ -86,7 +87,7 @@ function hostInfo(): HostInfo {
     })),
     shortcutRegistered: isHotkeyRegistered(),
     hotkey: config.runtime.toggleHotkey,
-    startAtLogin: app.getLoginItemSettings().openAtLogin,
+    startAtLogin: getStartAtLogin(),
     isDev: isDev(),
     systemTransparency: getSystemTransparency(),
     widgetTransparent: useTransparentWindow()
@@ -300,11 +301,11 @@ function registerIpc(): void {
     return { ok, hotkey: getConfig().runtime.toggleHotkey, registered: isHotkeyRegistered() }
   })
   ipcMain.handle('runtime:setStartAtLogin', (_event, enabled: boolean) => {
-    const next = Boolean(enabled)
-    updateConfig({ runtime: { startAtLogin: next } })
-    app.setLoginItemSettings({ openAtLogin: next, args: ['--hidden'] })
+    // 注册表是唯一真值：写入失败或系统策略拦下时，返回实际状态而不是请求值
+    const actual = setStartAtLogin(Boolean(enabled))
+    updateConfig({ runtime: { startAtLogin: actual } })
     refreshTray()
-    return app.getLoginItemSettings().openAtLogin
+    return actual
   })
   ipcMain.handle('runtime:quit', () => {
     ;(app as unknown as { isQuitting?: boolean }).isQuitting = true

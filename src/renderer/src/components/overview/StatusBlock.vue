@@ -6,13 +6,15 @@
  * `config.runtime.widgetVisible`（期望值）—— 卡片被用户从任务栏关掉之后，
  * 配置里仍然是 true，拿它渲染就会出现「写着显示中、桌面上啥也没有」。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AppConfig } from '@shared/types'
 import { findActiveItem } from '@shared/defaults'
 import CountdownPreview from '@/components/CountdownPreview.vue'
 import { computeBlockView, daysText } from '@/components/overview/format'
-import type { OverviewBlock } from '@/settings/overviewLayout'
+import { useWidgetVisibility } from '@/composables/useWidgetVisibility'
+import { STATUS_ACTIONS, STATUS_ACTION_LABEL } from '@/settings/overviewLayout'
+import type { OverviewBlock, StatusActionId } from '@/settings/overviewLayout'
 
 const props = defineProps<{ config: AppConfig; block: OverviewBlock }>()
 const emit = defineEmits<{ (event: 'go', id: string): void }>()
@@ -27,28 +29,15 @@ const statusDays = computed(() =>
   view.value && active.value ? daysText(view.value, props.block, t) : ''
 )
 
-const visible = ref(props.config.runtime.widgetVisible)
-let timer: ReturnType<typeof setInterval> | null = null
+/** 与「常用开关」共用同一份可见性：任一处切换，两处同时变 */
+const { visible, setVisible } = useWidgetVisibility()
 
-async function refresh(): Promise<void> {
-  const status = await window.cd.getWidgetStatus()
-  visible.value = status.visible
-}
-
-onMounted(() => {
-  void refresh()
-  // 卡片可能被托盘、快捷键、任务栏关掉 —— 没有推送事件，只能轻微轮询
-  timer = setInterval(() => void refresh(), 2000)
-})
-
-onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
-  timer = null
-})
+/** 可配置的操作按钮：`actions` 没配过就是三颗全显示 */
+const shownActions = computed<StatusActionId[]>(() => props.block.actions ?? STATUS_ACTIONS)
+const hasAction = (id: StatusActionId): boolean => shownActions.value.indexOf(id) >= 0
 
 async function toggleVisible(): Promise<void> {
-  const next = await window.cd.setWidgetVisible(!visible.value)
-  visible.value = next
+  await setVisible(!visible.value)
 }
 
 function cornerLabel(corner: string): string {
@@ -94,15 +83,20 @@ function cornerLabel(corner: string): string {
         </span>
       </div>
 
-      <div class="ov-status__actions">
-        <el-button size="small" type="primary" plain @click="toggleVisible">
+      <div v-if="shownActions.length" class="ov-status__actions">
+        <el-button v-if="hasAction('toggle')" size="small" type="primary" plain @click="toggleVisible">
           {{ visible ? t('overview.status.hide') : t('overview.status.show') }}
         </el-button>
-        <el-button size="small" plain @click="emit('go', 'list')">
-          {{ t('overview.status.switchItem') }}
+        <el-button v-if="hasAction('switchItem')" size="small" plain @click="emit('go', 'list')">
+          {{ t(STATUS_ACTION_LABEL.switchItem) }}
         </el-button>
-        <el-button size="small" plain @click="emit('go', 'appearance')">
-          {{ t('overview.status.appearance') }}
+        <el-button
+          v-if="hasAction('appearance')"
+          size="small"
+          plain
+          @click="emit('go', 'appearance')"
+        >
+          {{ t(STATUS_ACTION_LABEL.appearance) }}
         </el-button>
       </div>
     </div>

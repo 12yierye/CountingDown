@@ -50,7 +50,9 @@ NSIS 能改的只有图片和文案，控件全是 Win32 原生，撑不起「�
 - **卸载删不干净**：`Directory.Delete(root, true)` 一把梭不行（一个文件被占就整体中止）。
   改成逐文件删 + 24 轮重试，最后如果目录空了但删不掉，`MoveFileEx(DELAY_UNTIL_REBOOT)` 兜底。
 - **注册表**：`HKCU\...\Uninstall\CountingDown`（DisplayName/Version/Icon/UninstallString/EstimatedSize）
-  + 可选 `HKCU\...\Run` 自启（`--hidden`）。
+  + 可选 `HKCU\...\Run` 自启（`--hidden`）。**Run 值名必须是 `com.countingdown.widget`**（与应用
+  `app.setAppUserModelId` 一致，Electron 的 `getLoginItemSettings` 默认就读这个名字）；1.3.0 及更早
+  写的是 `CountingDown`，安装与卸载都会顺手清掉那个旧名，应用侧读的时候也认旧名。
 - **静默模式** `--silent --dir <目标>`：在线更新走这条，不再让用户看第二遍安装向导
   （`src/main/updater.ts` 的 `installUpdate` 已改成传这两个参数）。
 - **打包**：`npm run dist` = `electron-vite build` → `electron-builder --dir` → `scripts/build-installer.cjs`，

@@ -1990,8 +1990,10 @@ body {
   position: absolute;
   z-index: 3000;
   min-width: 220px;
-  max-width: 280px;
-  padding: 10px 12px;
+  /* 格式浮层要装下「标题 + 按钮/显示项 + 密度 + 日期 + 星期 + 天数」六组内容，280px 已经摆不开：
+     三个分段按钮会挤到换行。放宽到 360，具体宽度由 .ov-format 定死，各块之间不跳。 */
+  max-width: 360px;
+  padding: 12px 14px;
   border: 1px solid var(--cd-line);
   border-radius: var(--cd-r-md);
   background: var(--cd-s2);
@@ -2029,8 +2031,14 @@ body {
   transform-origin: 100% 0;
 }
 
+/* 格式浮层：固定宽度（各块内容不同也不左右跳）；高度由定位逻辑给 maxHeight，超出就内部滚动 */
 .ov-format {
   position: fixed;
+  width: 320px;
+  max-width: calc(100vw - 16px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   transform-origin: 0 0;
 }
 
@@ -2055,10 +2063,15 @@ body {
 }
 
 .ov-pop__title {
-  margin: 0 0 6px;
+  margin: 10px 0 6px;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--el-text-color-secondary);
+}
+
+/* 第一组紧贴顶部内边距，不带上一组的段间距 */
+.ov-pop__title:first-child {
+  margin-top: 0;
 }
 
 .ov-pop__row {

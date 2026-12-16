@@ -27,6 +27,12 @@ namespace CountingDown.Setup
         private const string UninstallExe = "Uninstall.exe";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\CountingDown";
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        // 必须与 Electron 默认的 Run 值名一致（app.setAppUserModelId 设的那个）。
+        // 以前写 "CountingDown"，和应用里 getLoginItemSettings 读的名字对不上：
+        // 安装时勾了自启、应用里显示未开启，再开一次就多出一条启动项。
+        private const string StartupValueName = "com.countingdown.widget";
+        // 1.3.0 及更早写下的旧名字，安装与卸载时都顺手清掉
+        private const string LegacyStartupValueName = "CountingDown";
 
         /// <summary>默认装到当前用户的 Programs 目录，不需要管理员权限</summary>
         public static string DefaultTarget()
@@ -267,10 +273,13 @@ namespace CountingDown.Setup
             using (var key = Registry.CurrentUser.CreateSubKey(RunKey))
             {
                 if (key == null) return;
+                // 旧名字无论开关都清掉；留着会在登录时按它再启动一次
+                if (key.GetValue(LegacyStartupValueName) != null)
+                    key.DeleteValue(LegacyStartupValueName, false);
                 if (enabled)
-                    key.SetValue("CountingDown", "\"" + Path.Combine(target, AppExe) + "\" --hidden");
-                else if (key.GetValue("CountingDown") != null)
-                    key.DeleteValue("CountingDown", false);
+                    key.SetValue(StartupValueName, "\"" + Path.Combine(target, AppExe) + "\" --hidden");
+                else if (key.GetValue(StartupValueName) != null)
+                    key.DeleteValue(StartupValueName, false);
             }
         }
 
@@ -340,7 +349,11 @@ namespace CountingDown.Setup
             {
                 using (var key = Registry.CurrentUser.OpenSubKey(RunKey, true))
                 {
-                    if (key != null && key.GetValue("CountingDown") != null) key.DeleteValue("CountingDown", false);
+                    // 卸载时两个名字都清：新名 + 1.3.0 及更早的旧名
+                    if (key != null && key.GetValue(StartupValueName) != null)
+                        key.DeleteValue(StartupValueName, false);
+                    if (key != null && key.GetValue(LegacyStartupValueName) != null)
+                        key.DeleteValue(LegacyStartupValueName, false);
                 }
             }
             catch { }

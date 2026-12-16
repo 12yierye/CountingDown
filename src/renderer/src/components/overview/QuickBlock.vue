@@ -5,10 +5,11 @@
  * 一条原则：**只调用已有能力，不产出新设置项**。总览一旦开始发明配置，
  * 它就会变成「第二套设置」，正是这轮重构要避免的。
  */
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import type { AppConfig } from '@shared/types'
+import { useWidgetVisibility } from '@/composables/useWidgetVisibility'
 import { QUICK_ITEMS, QUICK_ITEM_LABEL } from '@/settings/overviewLayout'
 import type { OverviewBlock, QuickItemId } from '@/settings/overviewLayout'
 
@@ -30,15 +31,15 @@ const has = (id: QuickItemId): boolean => shown.value.indexOf(id) >= 0
 /** 动作区只在两个去处里至少留了一个时才出现，否则会出现一条空的分隔线 */
 const hasActions = computed(() => has('snap') || has('backup'))
 
-const widgetVisible = ref(props.config.runtime.widgetVisible)
+/** 与状态卡共用同一份可见性：状态卡里隐藏了卡片，这里的开关立刻跟着关 */
+const { visible: widgetVisible, setVisible: setWidgetVisible } = useWidgetVisibility()
 
 const alwaysOnTop = computed(() => props.config.behavior.alwaysOnTop === true)
 const startAtLogin = computed(() => props.config.runtime.startAtLogin === true)
 const notify = computed(() => props.config.runtime.notifications !== false)
 
 async function toggleWidget(value: boolean): Promise<void> {
-  const next = await window.cd.setWidgetVisible(value)
-  widgetVisible.value = next
+  await setWidgetVisible(value)
 }
 
 function setAlwaysOnTop(value: boolean): void {

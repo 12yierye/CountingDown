@@ -972,6 +972,191 @@ app.whenReady().then(async () => {
     'addMenu=' + JSON.stringify({ opened: addOpenBefore, closedOnOutsideClick: !addOpenAfter })
   )
 
+  // 11) 本轮修复：开机自启 / 双入口可见性同步 / 浮层定位与容量 / 状态卡按钮配置
+  const asyncIn = async (body) => {
+    const raw = await evalIn(
+      win,
+      `(async function(){ return JSON.stringify(await (async function(){ ${body} })()) })()`
+    )
+    try {
+      return JSON.parse(raw)
+    } catch (error) {
+      return { parseError: String(raw) }
+    }
+  }
+
+  // 11a) 开机自启：读写都带 {path, args:['--hidden']}，返回注册表真值（最后关掉，不留脏值）
+  const startupOn = await asyncIn(`return await window.cd.setStartAtLogin(true)`)
+  const startupCfgOn = await asyncIn(`return (await window.cd.getConfig()).runtime.startAtLogin`)
+  const startupHostOn = await asyncIn(`return (await window.cd.getHostInfo()).startAtLogin`)
+  const startupOff = await asyncIn(`return await window.cd.setStartAtLogin(false)`)
+  const startupCfgOff = await asyncIn(`return (await window.cd.getConfig()).runtime.startAtLogin`)
+  const startupHostOff = await asyncIn(`return (await window.cd.getHostInfo()).startAtLogin`)
+  write(
+    'startupToggle=' +
+      JSON.stringify({
+        on: startupOn,
+        cfgOn: startupCfgOn,
+        hostOn: startupHostOn,
+        off: startupOff,
+        cfgOff: startupCfgOff,
+        hostOff: startupHostOff,
+        consistent:
+          startupOn === true &&
+          startupCfgOn === true &&
+          startupHostOn === true &&
+          startupOff === false &&
+          startupCfgOff === false &&
+          startupHostOff === false
+      })
+  )
+
+  // 退出编辑态：后面的可见性同步要在真实可点状态下验证
+  await evalIn(
+    win,
+    `(function(){var bs=[].slice.call(document.querySelectorAll('#ov-toolbar-slot .el-button'));
+      var hit=bs.filter(function(b){return b.textContent.trim()==='完成'})[0];
+      if(hit)hit.click(); return hit?'ok':'missing'})()`
+  )
+  await wait(700)
+
+  const visSnap = () =>
+    jsonIn(
+      win,
+      `(function(){var q=document.querySelector('[data-block="quick"] .ov-switch .el-switch');
+        var chip=document.querySelector('[data-block="status"] .ov-chip');
+        var btn=document.querySelector('[data-block="status"] .ov-status__actions .el-button');
+        return {quickOn: q?q.classList.contains('is-checked'):null,
+                chip: chip?chip.textContent.trim():'',
+                statusBtn: btn?btn.textContent.trim():''}})()`
+    )
+
+  // 11b) 双入口同步：状态卡点「隐藏」，常用开关立即一致；再从常用开关点开，状态卡立即一致
+  const visBefore = await visSnap()
+  await evalIn(
+    win,
+    `document.querySelector('[data-block="status"] .ov-status__actions .el-button').click()`
+  )
+  await wait(300)
+  const visAfterStatus = await visSnap()
+  await evalIn(
+    win,
+    `document.querySelector('[data-block="quick"] .ov-switch .el-switch').click()`
+  )
+  await wait(300)
+  const visAfterQuick = await visSnap()
+  write(
+    'visibilitySync=' +
+      JSON.stringify({
+        before: visBefore,
+        afterStatusClick: visAfterStatus,
+        afterQuickClick: visAfterQuick,
+        statusToQuick: visAfterStatus.quickOn === false && visAfterStatus.chip === '已隐藏',
+        quickToStatus: visAfterQuick.quickOn === true && visAfterQuick.chip === '显示中'
+      })
+  )
+
+  // 11c) 状态卡按钮可配置：齿轮里取消「换一项倒数日」，卡片上的按钮立即消失并落盘
+  await evalIn(
+    win,
+    `(function(){var bs=[].slice.call(document.querySelectorAll('#ov-toolbar-slot .el-button'));
+      var hit=bs.filter(function(b){return b.textContent.trim()==='编辑布局'})[0];
+      if(hit)hit.click(); return hit?'ok':'missing'})()`
+  )
+  await wait(700)
+  // 先回到顶部：前面拖拽测试把内容滚下去了，锚点不在视口里时量出来的位置没有意义
+  await evalIn(win, `(function(){var c=document.querySelector('.settings-content');if(c)c.scrollTop=0})()`)
+  await wait(300)
+  await evalIn(
+    win,
+    `(function(){var g=document.querySelector('[data-block="status"] .ov-block__tool');
+      if(g)g.click(); return g?'ok':'missing'})()`
+  )
+  await wait(500)
+  const actionsBefore = await jsonIn(
+    win,
+    `[].slice.call(document.querySelectorAll('[data-block="status"] .ov-status__actions .el-button')).map(function(b){return b.textContent.trim()})`
+  )
+  const formatGeo = await jsonIn(
+    win,
+    `(function(){var el=document.querySelector('.ov-format');
+      if(!el)return null;
+      var r=el.getBoundingClientRect();
+      var cs=getComputedStyle(el);
+      return {top:Math.round(r.top), left:Math.round(r.left), right:Math.round(r.right),
+              bottom:Math.round(r.bottom), width:Math.round(r.width),
+              vw:window.innerWidth, vh:window.innerHeight,
+              overflowY:cs.overflowY, maxHeight:el.style.maxHeight||'',
+              checkLabels:[].slice.call(el.querySelectorAll('.ov-checks .el-checkbox')).map(function(c){return c.textContent.trim()})}})()`
+  )
+  await evalIn(
+    win,
+    `(function(){var rows=[].slice.call(document.querySelectorAll('.ov-format .ov-checks .el-checkbox'));
+      var hit=rows.filter(function(r){return r.textContent.indexOf('换一项')>=0})[0];
+      if(!hit)return 'missing'; hit.click(); return 'ok'})()`
+  )
+  await wait(600)
+  const actionsAfter = await jsonIn(
+    win,
+    `[].slice.call(document.querySelectorAll('[data-block="status"] .ov-status__actions .el-button')).map(function(b){return b.textContent.trim()})`
+  )
+  const actionsPersisted = await jsonIn(
+    win,
+    `(function(){var raw=localStorage.getItem('cd.overview.layout');
+      if(!raw)return null;
+      var s=(JSON.parse(raw).blocks||[]).filter(function(b){return b.id==='status'})[0];
+      return s?s.actions||null:null})()`
+  )
+  write(
+    'statusActions=' +
+      JSON.stringify({
+        before: actionsBefore,
+        after: actionsAfter,
+        persisted: actionsPersisted,
+        removed: actionsAfter.indexOf('换一项倒数日') < 0,
+        popover: formatGeo
+      })
+  )
+
+  // 11d) 浮层定位：把「常用开关」的齿轮滚到视口底部再打开（下方只剩约 90px），
+  //      应向上翻转、且整块留在窗口内；同时验证它确实是限高/可滚动的
+  await evalIn(win, `document.body.click()`)
+  await wait(300)
+  const scrollResult = await evalIn(
+    win,
+    `(function(){var c=document.querySelector('.settings-content');
+      var g=document.querySelector('[data-block="quick"] .ov-block__tool');
+      if(!c||!g)return 'missing';
+      var r=g.getBoundingClientRect();
+      c.scrollTop += (r.bottom - (window.innerHeight - 90));
+      return 'ok'})()`
+  )
+  await wait(400)
+  await evalIn(win, `document.querySelector('[data-block="quick"] .ov-block__tool').click()`)
+  await wait(500)
+  write(
+    'popoverPlace=' +
+      JSON.stringify({
+        scrolled: scrollResult,
+        ...(await jsonIn(
+          win,
+          `(function(){var el=document.querySelector('.ov-format');
+            var g=document.querySelector('[data-block="quick"] .ov-block__tool');
+            if(!el||!g)return null;
+            var r=el.getBoundingClientRect(); var a=g.getBoundingClientRect();
+            return {top:Math.round(r.top), bottom:Math.round(r.bottom),
+                    left:Math.round(r.left), right:Math.round(r.right),
+                    anchorTop:Math.round(a.top), anchorBottom:Math.round(a.bottom),
+                    vw:window.innerWidth, vh:window.innerHeight,
+                    inside: r.top >= 0 && r.left >= 0 && r.right <= window.innerWidth &&
+                            r.bottom <= window.innerHeight,
+                    flippedAbove: r.bottom <= a.top + 1,
+                    maxHeight: el.style.maxHeight||'',
+                    scrollable: el.scrollHeight > el.clientHeight}})()`
+        ))
+      })
+  )
+
   write('done')
   app.quit()
 })

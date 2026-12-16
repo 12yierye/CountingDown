@@ -105,8 +105,9 @@ export const messages = {
         hidden: '已隐藏',
         show: '显示到桌面',
         hide: '从桌面隐藏',
-        switchItem: '换一项',
-        appearance: '调外观'
+        actionToggle: '显示 / 隐藏卡片',
+        actionSwitch: '换一项倒数日',
+        actionAppearance: '调整外观'
       },
       list: {
         empty: '列表还是空的，去「全部倒数日」新建一项',
@@ -151,6 +152,7 @@ export const messages = {
         format: '格式与密度',
         title: '标题',
         items: '显示项',
+        actions: '显示按钮',
         remove: '从总览移除',
         resize: '拖动改大小',
         density: '密度',
@@ -741,8 +743,9 @@ export const messages = {
         hidden: 'Hidden',
         show: 'Show on desktop',
         hide: 'Hide from desktop',
-        switchItem: 'Switch item',
-        appearance: 'Tune look'
+        actionToggle: 'Show / hide card',
+        actionSwitch: 'Switch countdown',
+        actionAppearance: 'Adjust appearance'
       },
       list: {
         empty: 'The list is empty — create one in All countdowns',
@@ -788,6 +791,7 @@ export const messages = {
         format: 'Format & density',
         title: 'Title',
         items: 'Shown items',
+        actions: 'Buttons',
         remove: 'Remove from overview',
         resize: 'Drag to resize',
         density: 'Density',

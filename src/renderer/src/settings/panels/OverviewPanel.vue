@@ -11,7 +11,7 @@
  *     带过渡动画和 `7×3` 的尺寸标注 —— 用户拖到一半就知道结果，不用松手试。
  * 松手才做落位与重排；如果拖动中就实时重排，鼠标经过别的块时整页会跳。
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { AppConfig } from '@shared/types'
@@ -25,6 +25,8 @@ import {
   OVERVIEW_TITLE_MAX,
   QUICK_ITEMS,
   QUICK_ITEM_LABEL,
+  STATUS_ACTIONS,
+  STATUS_ACTION_LABEL,
   addBlock,
   loadOverviewLayout,
   moveBlock,
@@ -40,7 +42,8 @@ import type {
   OverviewDateStyle,
   OverviewDaysStyle,
   OverviewLayout,
-  QuickItemId
+  QuickItemId,
+  StatusActionId
 } from '@/settings/overviewLayout'
 import BlockFrame from '@/components/overview/BlockFrame.vue'
 import { BLOCK_COMPONENTS } from '@/components/overview/registry'
@@ -74,6 +77,9 @@ onMounted(() => {
   }
   window.addEventListener('pointerdown', onGlobalPointerDown, true)
   window.addEventListener('keydown', onGlobalKeydown, true)
+  // 浮层是 fixed：窗口缩放、内容区滚动后齿轮会移动，浮层必须跟着重摆
+  window.addEventListener('resize', repositionPopover)
+  window.addEventListener('scroll', repositionPopover, true)
 })
 
 onBeforeUnmount(() => {
@@ -81,6 +87,8 @@ onBeforeUnmount(() => {
   observer = null
   window.removeEventListener('pointerdown', onGlobalPointerDown, true)
   window.removeEventListener('keydown', onGlobalKeydown, true)
+  window.removeEventListener('resize', repositionPopover)
+  window.removeEventListener('scroll', repositionPopover, true)
   stopDrag()
   if (saveTimer) clearTimeout(saveTimer)
 })
@@ -419,7 +427,11 @@ const popover = reactive<{
   id: OverviewBlockId | null
   top: number
   left: number
-}>({ open: false, id: null, top: 0, left: 0 })
+  /** 可用高度上限：两侧都放不下时按它截断并允许滚动 */
+  maxHeight: number
+  /** 量完真实尺寸并定位好之前先隐藏，避免第一帧出现在错误位置 */
+  placed: boolean
+}>({ open: false, id: null, top: 0, left: 0, maxHeight: 0, placed: false })
 
 const popoverBlock = computed(() =>
   popover.id ? layout.value.blocks.find((block) => block.id === popover.id) ?? null : null
@@ -427,17 +439,99 @@ const popoverBlock = computed(() =>
 
 const popoverMeta = computed(() => (popover.id ? BLOCK_META[popover.id] : null))
 
+/** 齿轮按钮：定位的锚点。窗口缩放 / 列表滚动时要按它的新位置重新摆 */
+let popoverAnchor: HTMLElement | null = null
+const formatRef = ref<HTMLElement | null>(null)
+
+/** 浮层与锚点的间距、与窗口边缘的最小距离 */
+const POP_GAP = 6
+const VIEW_EDGE = 8
+
 function openPopover(id: OverviewBlockId, anchor: HTMLElement): void {
-  const rect = anchor.getBoundingClientRect()
+  popoverAnchor = anchor
   popover.id = id
   popover.open = true
-  popover.top = rect.bottom + 6
-  popover.left = Math.min(rect.left - 140, window.innerWidth - 300)
+  popover.maxHeight = 0
+  popover.placed = false
+  // 先按「向下展开」给一个临时位置（此时不可见），渲染出真实尺寸后立刻摆正
+  const rect = anchor.getBoundingClientRect()
+  popover.top = Math.round(rect.bottom + POP_GAP)
+  popover.left = Math.round(rect.left)
+  void nextTick(() => placePopover())
+}
+
+/**
+ * 按窗口剩余空间摆放格式浮层。
+ *
+ * 优先向下展开；下方放不下且上方更宽裕时翻到上方；两侧都放不下就选空间大的一侧，
+ * 用 maxHeight 截断、内部滚动。横向以齿轮为中心，撞到左右边界就贴边。
+ */
+function placePopover(): void {
+  if (!popover.open) return
+  const el = formatRef.value
+  const anchor = popoverAnchor
+  if (!el || !anchor || !anchor.isConnected) return
+
+  const a = anchor.getBoundingClientRect()
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+
+  // 横向
+  const width = el.offsetWidth || 300
+  const maxLeft = Math.max(VIEW_EDGE, vw - width - VIEW_EDGE)
+  const centered = a.left + a.width / 2 - width / 2
+  popover.left = Math.round(Math.min(Math.max(VIEW_EDGE, centered), maxLeft))
+
+  // 纵向：scrollHeight 是内容自然高度（不受当前 maxHeight 影响）
+  const natural = el.scrollHeight || 0
+  const below = vh - a.bottom - POP_GAP - VIEW_EDGE
+  const above = a.top - POP_GAP - VIEW_EDGE
+
+  let top: number
+  let maxHeight: number
+  if (natural <= below) {
+    // 下方放得下：向下展开
+    top = a.bottom + POP_GAP
+    maxHeight = Math.max(0, below)
+  } else if (natural <= above) {
+    // 下方放不下、上方放得下：翻到上方，底边贴着锚点
+    top = a.top - POP_GAP - natural
+    maxHeight = Math.max(0, above)
+  } else if (below >= above) {
+    // 两边都放不下：用下方，限高 + 滚动
+    top = a.bottom + POP_GAP
+    maxHeight = Math.max(120, below)
+  } else {
+    // 上方更宽裕：贴着上方放，限高 + 滚动
+    maxHeight = Math.max(120, above)
+    top = Math.max(VIEW_EDGE, a.top - POP_GAP - maxHeight)
+  }
+
+  popover.top = Math.round(top)
+  popover.maxHeight = Math.round(maxHeight)
+  popover.placed = true
+}
+
+const popoverStyle = computed<Record<string, string>>(() => {
+  const style: Record<string, string> = {
+    top: `${popover.top}px`,
+    left: `${popover.left}px`,
+    visibility: popover.placed ? 'visible' : 'hidden'
+  }
+  if (popover.maxHeight > 0) style.maxHeight = `${popover.maxHeight}px`
+  return style
+})
+
+/** 窗口缩放或页面滚动时，齿轮的位置变了，浮层要跟着重新摆（否则会悬在原处） */
+function repositionPopover(): void {
+  if (popover.open) placePopover()
 }
 
 function closePopover(): void {
   popover.open = false
   popover.id = null
+  popover.placed = false
+  popoverAnchor = null
 }
 
 function onGlobalPointerDown(event: PointerEvent): void {
@@ -470,6 +564,24 @@ const shownItems = computed<QuickItemId[]>(() => popoverBlock.value?.items ?? QU
 /** 只剩最后一条时禁用它的复选框：勾掉就成空壳块了 */
 function isOnlyItem(id: QuickItemId): boolean {
   return shownItems.value.length === 1 && shownItems.value[0] === id
+}
+
+/** 浮层里当前勾选的状态卡按钮；`actions` 没配过就是三颗全显示 */
+const shownActions = computed<StatusActionId[]>(() => popoverBlock.value?.actions ?? STATUS_ACTIONS)
+
+/** 至少留一颗：全勾掉会让状态卡只剩读数，没有可点的地方 */
+function isOnlyAction(id: StatusActionId): boolean {
+  return shownActions.value.length === 1 && shownActions.value[0] === id
+}
+
+function toggleAction(id: StatusActionId): void {
+  if (!popover.id || !popoverBlock.value) return
+  const current = popoverBlock.value.actions ?? STATUS_ACTIONS
+  const next = current.indexOf(id) >= 0 ? current.filter((item) => item !== id) : [...current, id]
+  if (!next.length) return
+  layout.value = updateBlock(layout.value, popover.id, {
+    actions: STATUS_ACTIONS.filter((item) => next.indexOf(item) >= 0)
+  })
 }
 
 /** 标题：留空写回 undefined，而不是一个空字符串 —— 空标题会让块头整片塌掉 */
@@ -647,8 +759,9 @@ function setDaysStyle(value: OverviewDaysStyle): void {
     <div
       v-if="popover.open && popoverBlock && popoverMeta"
       :key="popover.id ?? 'none'"
+      ref="formatRef"
       class="ov-pop ov-format"
-      :style="{ top: `${popover.top}px`, left: `${popover.left}px` }"
+      :style="popoverStyle"
     >
       <p class="ov-pop__title">{{ t('overview.edit.title') }}</p>
       <el-input
@@ -659,6 +772,21 @@ function setDaysStyle(value: OverviewDaysStyle): void {
         :placeholder="t(BLOCK_META[popoverBlock.id].titleKey)"
         @update:model-value="(value: string) => setTitle(value)"
       />
+
+      <template v-if="popoverMeta.caps.includes('actions')">
+        <p class="ov-pop__title">{{ t('overview.edit.actions') }}</p>
+        <div class="ov-checks">
+          <el-checkbox
+            v-for="action in STATUS_ACTIONS"
+            :key="action"
+            :model-value="shownActions.includes(action)"
+            :disabled="isOnlyAction(action)"
+            @update:model-value="toggleAction(action)"
+          >
+            {{ t(STATUS_ACTION_LABEL[action]) }}
+          </el-checkbox>
+        </div>
+      </template>
 
       <template v-if="popoverMeta.caps.includes('density')">
         <p class="ov-pop__title">{{ t('overview.edit.density') }}</p>

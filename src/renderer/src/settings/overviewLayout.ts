@@ -62,6 +62,23 @@ export const QUICK_ITEM_LABEL: Record<QuickItemId, string> = {
   backup: 'overview.quick.backup'
 }
 
+/**
+ * 「当前显示」块的按钮，和快捷项同一套思路：留哪些、按固定顺序。
+ *
+ * toggle     显示 / 隐藏桌面卡片
+ * switchItem 换一项（跳到全部倒数日）
+ * appearance 调外观（跳到外观页）
+ */
+export type StatusActionId = 'toggle' | 'switchItem' | 'appearance'
+
+export const STATUS_ACTIONS: StatusActionId[] = ['toggle', 'switchItem', 'appearance']
+
+export const STATUS_ACTION_LABEL: Record<StatusActionId, string> = {
+  toggle: 'overview.status.actionToggle',
+  switchItem: 'overview.status.actionSwitch',
+  appearance: 'overview.status.actionAppearance'
+}
+
 export interface OverviewBlockFormat {
   dateStyle?: OverviewDateStyle
   weekday?: 'inherit' | 'show' | 'hide'
@@ -80,6 +97,8 @@ export interface OverviewBlock {
   title?: string
   /** 仅 quick 块：要显示哪几条开关 / 去处。缺省 = 全部 */
   items?: QuickItemId[]
+  /** 仅 status 块：要显示哪几颗操作按钮。缺省 = 全部 */
+  actions?: StatusActionId[]
 }
 
 export interface OverviewLayout {
@@ -95,7 +114,7 @@ export interface OverviewBlockMeta {
   defaultW: number
   defaultH: number
   /** 该块支持哪些格式参数；没有列出的项在齿轮里不出现 */
-  caps: Array<'date' | 'weekday' | 'days' | 'items' | 'density'>
+  caps: Array<'date' | 'weekday' | 'days' | 'items' | 'actions' | 'density'>
   /** status 是总览唯一的「显示/隐藏卡片」入口，删掉它总览就残了 */
   removable: boolean
 }
@@ -108,7 +127,7 @@ export const BLOCK_META: Record<OverviewBlockId, OverviewBlockMeta> = {
     minH: 3,
     defaultW: 12,
     defaultH: 3,
-    caps: ['density', 'date', 'days'],
+    caps: ['actions', 'density', 'date', 'days'],
     removable: false
   },
   list: {
@@ -358,7 +377,7 @@ export function addBlock(layout: OverviewLayout, id: OverviewBlockId): OverviewL
 export function updateBlock(
   layout: OverviewLayout,
   id: OverviewBlockId,
-  patch: Partial<Pick<OverviewBlock, 'density' | 'format' | 'title' | 'items'>>
+  patch: Partial<Pick<OverviewBlock, 'density' | 'format' | 'title' | 'items' | 'actions'>>
 ): OverviewLayout {
   return {
     ...layout,
@@ -405,6 +424,8 @@ export function sanitizeLayout(input: unknown): OverviewLayout {
     if (title) block.title = title
     const items = sanitizeItems(entry?.items)
     if (items) block.items = items
+    const actions = sanitizeActions(entry?.actions)
+    if (actions) block.actions = actions
     blocks.push(block)
   }
 
@@ -432,6 +453,13 @@ function sanitizeTitle(input: unknown): string | undefined {
 function sanitizeItems(input: unknown): QuickItemId[] | undefined {
   if (!Array.isArray(input)) return undefined
   const picked = QUICK_ITEMS.filter((id) => input.indexOf(id) >= 0)
+  return picked.length ? picked : undefined
+}
+
+/** 状态卡按钮：同 items 规则 —— 只留已知 id、按固定顺序、空数组回退成全部 */
+function sanitizeActions(input: unknown): StatusActionId[] | undefined {
+  if (!Array.isArray(input)) return undefined
+  const picked = STATUS_ACTIONS.filter((id) => input.indexOf(id) >= 0)
   return picked.length ? picked : undefined
 }
 
