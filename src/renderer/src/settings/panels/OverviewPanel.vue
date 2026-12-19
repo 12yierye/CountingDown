@@ -111,24 +111,22 @@ watch(layout, scheduleSave, { deep: true })
 /* ------------------------------- 几何换算 ------------------------------- */
 
 /**
- * 编辑态的两种留白，缺一不可：
+ * 编辑态只做「轻微内缩」，不挪网格。
  *
- *   PAD    容器四边到最近一条网格线的距离。没有它，第一条线正好压在容器左上角，
- *          看起来像「框贴边」；有了它，四边留白恒等于 PAD。
- *   GUTTER 块四边到它所在格子线的距离。块是不透明的，正好压在线上时只有右侧与下方
- *          能看到线，像「网格只有半边」；让块在格子里居中内缩 GUTTER，四边就都能看见。
- *
- * 两者都是常量，所以无论窗口多宽、几行几列，块到线的距离都严格相等。
+ * 之前为了让「块四周都能看到线」，编辑态把每块内缩 3px、外面又加 6px 留白，
+ * 还把列宽/行宽一起按留白重算 —— 一进编辑整页重排、所有块同时缩一圈，用户描述为
+ * 「突然缩小，很不适」。现在：
+ *   - 网格盒子、列宽、行高、`gridHeight` 全部与视图态同一套（不重排、页高不变）；
+ *   - 只把每块在编辑态向四边各内缩 `EDIT_INSET = 2px`（`boxOf()` 一处扣掉），
+ *     留一点「进入编辑态」的视觉提示，同时让块边与缝线分开；
+ *   - 缝宽因此从 12 变 16，线仍落在原 12px 缝的中线上，离两侧块各 8px。
  */
-const PAD = 6
-const GUTTER = 3
-
-/** 编辑态才有留白：非编辑态块铺满整格，保持原来的观感 */
-const pad = computed(() => (editing.value ? PAD : 0))
+const EDIT_INSET = 2
+const inset = computed(() => (editing.value ? EDIT_INSET : 0))
 
 const colWidth = computed(() =>
   gridWidth.value > 0
-    ? (gridWidth.value - pad.value * 2 - OVERVIEW_GAP * (OVERVIEW_COLUMNS - 1)) / OVERVIEW_COLUMNS
+    ? (gridWidth.value - OVERVIEW_GAP * (OVERVIEW_COLUMNS - 1)) / OVERVIEW_COLUMNS
     : 0
 )
 
@@ -145,18 +143,18 @@ function rowPx(rows: number): number {
 
 /** 块在像素坐标系里的方框：渲染、拖动起点、缩放上限都用它，保证三处算式只有一份 */
 function boxOf(block: OverviewBlock): { left: number; top: number; width: number; height: number } {
-  const gutter = editing.value ? GUTTER : 0
-  const left = pad.value + block.x * stepX.value + gutter
-  const top = pad.value + block.y * stepY.value + gutter
+  const shrink = inset.value
+  const left = block.x * stepX.value + shrink
+  const top = block.y * stepY.value + shrink
   /**
-   * 贴着最右一列的块用「网格右边界减去左偏移」当宽度。
+   * 贴着最右一列的块用「网格右边界减去左偏移与内缩」当宽度。
    * 列宽是除出来的小数，累加之后右边缘会比网格宽出零点几像素。
    */
   const width =
     block.x + block.w >= OVERVIEW_COLUMNS && gridWidth.value > 0
-      ? Math.max(0, gridWidth.value - pad.value - left - gutter)
-      : px(block.w) - gutter * 2
-  return { left, top, width, height: rowPx(block.h) - gutter * 2 }
+      ? Math.max(0, gridWidth.value - left - shrink)
+      : px(block.w) - shrink * 2
+  return { left, top, width, height: rowPx(block.h) - shrink * 2 }
 }
 
 function blockStyle(block: OverviewBlock): Record<string, string> {
@@ -180,8 +178,7 @@ function blockStyle(block: OverviewBlock): Record<string, string> {
   }
 }
 
-/** 预测框：松手后真正会占的格子 */
-/** 预测框：画的是「松手后块会占的位置」，所以内缩与块同一套 */
+/** 预测框：画的是「松手后块会占的位置」，与块同一套算式 */
 const ghostStyle = computed<Record<string, string>>(() => {
   const view = preview.value
   if (!view) return {} as Record<string, string>
@@ -208,36 +205,85 @@ const rowCount = computed(() => {
   return Math.max(bottom, target)
 })
 
-/** 网格高度：行数 × 行距 + 上下两段留白 */
-const gridHeight = computed(
-  () => pad.value * 2 + rowCount.value * stepY.value - OVERVIEW_GAP
-)
+/** 网格高度：行数 × 行距（最后一行不带缝） */
+const gridHeight = computed(() => rowCount.value * stepY.value - OVERVIEW_GAP)
 
 /**
- * 网格线位置，全部由公式算出 —— 不用 CSS 背景平铺。
+ * 网格线 = 各块之间真实存在的缝，**连成完整的分区线**。
  *
- * 平铺的 `background-size` 是百分比，浏览器按小数像素重复铺，宽度累积舍入后
- * 会出现「一些格 77px、一些格 78px」；而且第一根线固定压在 0 处，容器左上角就贴线。
- * 这里把每格的左右两条边都算成具体坐标，交给 SVG 画：宽窄一致、四边留白一致。
+ * 为什么不是「每列/每行边界各一条」：块可以跨行跨列（状态卡横跨 12 列），
+ * 规则网格的线会从块中间穿过去，被块遮住后只剩零星线头，反而显得杂乱。
+ * 也不按「每对相邻块单独画一段」：那样每条线两端各缩 4px，T 形交点周围全是断口，
+ * 看起来断断续续。
+ *
+ * 这里按「缝的走向」合并：
+ *   - 竖向缝：列边界 k 上逐行看左右是否都有块贴着它，连续的行合并成一段，
+ *     上下两端延伸到相邻横向缝的中线（贴着网格外缘时直接拉到网格边）；
+ *   - 横向缝同理，逐列看上下是否都有块贴着它。
+ * 默认布局因此是「一条通栏横线 + 一条从交点垂到网格底的竖线」，没有断口。
  */
-const verticalLines = computed(() => {
-  if (!editing.value || gridWidth.value <= 0) return []
-  const lines: number[] = []
-  for (let i = 0; i < OVERVIEW_COLUMNS; i += 1) {
-    const left = pad.value + i * stepX.value
-    lines.push(left, left + colWidth.value)
-  }
-  return lines
-})
+interface SeamLine {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+}
 
-const horizontalLines = computed(() => {
-  if (!editing.value) return []
-  const lines: number[] = []
-  for (let j = 0; j < rowCount.value; j += 1) {
-    const top = pad.value + j * stepY.value
-    lines.push(top, top + OVERVIEW_ROW_HEIGHT)
+const seamLines = computed<SeamLine[]>(() => {
+  if (!editing.value || gridWidth.value <= 0) return []
+  const blocks = layout.value.blocks
+  const rows = rowCount.value
+  const cols = OVERVIEW_COLUMNS
+  const out: SeamLine[] = []
+
+  const covers = (b: OverviewBlock, c: number, r: number): boolean =>
+    c >= b.x && c < b.x + b.w && r >= b.y && r < b.y + b.h
+
+  /** 缝中线：两条轴上的缝中线都落在原 12px 缝的正中，与块的内缩无关 */
+  const seamX = (k: number): number => k * stepX.value - OVERVIEW_GAP / 2
+  const seamY = (r: number): number => r * stepY.value - OVERVIEW_GAP / 2
+
+  // 竖向缝：列边界 k（1..cols-1）
+  for (let k = 1; k < cols; k += 1) {
+    let runStart = -1
+    for (let r = 0; r <= rows; r += 1) {
+      const open =
+        r < rows &&
+        blocks.some((b) => b.x + b.w === k && covers(b, k - 1, r)) &&
+        blocks.some((b) => b.x === k && covers(b, k, r))
+      if (open && runStart < 0) runStart = r
+      if (!open && runStart >= 0) {
+        const runEnd = r - 1
+        const x = seamX(k)
+        const y1 = runStart === 0 ? 0 : seamY(runStart)
+        const y2 = runEnd >= rows - 1 ? gridHeight.value : seamY(runEnd + 1)
+        out.push({ x1: x, y1, x2: x, y2 })
+        runStart = -1
+      }
+    }
   }
-  return lines
+
+  // 横向缝：行边界 r（1..rows-1）
+  for (let r = 1; r < rows; r += 1) {
+    let runStart = -1
+    for (let c = 0; c <= cols; c += 1) {
+      const open =
+        c < cols &&
+        blocks.some((b) => b.y + b.h === r && covers(b, c, r - 1)) &&
+        blocks.some((b) => b.y === r && covers(b, c, r))
+      if (open && runStart < 0) runStart = c
+      if (!open && runStart >= 0) {
+        const runEnd = c - 1
+        const y = seamY(r)
+        const x1 = runStart === 0 ? 0 : seamX(runStart)
+        const x2 = runEnd >= cols - 1 ? gridWidth.value : seamX(runEnd + 1)
+        out.push({ x1, y1: y, x2, y2: y })
+        runStart = -1
+      }
+    }
+  }
+
+  return out
 })
 
 /* -------------------------------- 拖拽 -------------------------------- */
@@ -268,7 +314,7 @@ function beginDrag(block: OverviewBlock, mode: 'move' | 'resize', event: Pointer
   if (!editing.value) return
   event.preventDefault()
   event.stopPropagation()
-  // 起点就用块当前的真实方框（含 pad 与 gutter），拖起来不会先跳一下
+  // 起点就用块当前的真实方框（含编辑态内缩），拖起来不会先跳一下
   const originPx = boxOf(block)
   drag.value = {
     id: block.id,
@@ -305,7 +351,7 @@ function onPointerMove(event: PointerEvent): void {
     float.value = {
       ...state.originPx,
       left: state.originPx.left + dx,
-      top: Math.max(pad.value, state.originPx.top + dy)
+      top: Math.max(inset.value, state.originPx.top + dy)
     }
     // 预测框吸附到格
     const dcol = Math.round(dx / stepX.value)
@@ -323,22 +369,22 @@ function onPointerMove(event: PointerEvent): void {
     return
   }
 
-  // 缩放：宽高跟手。最小尺寸与右边界都按「块的真实方框」换算（含两侧 gutter）
-  const gutter = editing.value ? GUTTER : 0
-  const minWidth = px(meta.minW) - gutter * 2
-  const minHeight = rowPx(meta.minH) - gutter * 2
-  const maxWidth = gridWidth.value - pad.value - state.originPx.left - gutter
+  // 缩放：宽高跟手，最小尺寸与右边界都按块的真实方框算（含内缩）
+  const shrink = inset.value
+  const minWidth = px(meta.minW) - shrink * 2
+  const minHeight = rowPx(meta.minH) - shrink * 2
+  const maxWidth = gridWidth.value - state.originPx.left - shrink
   const width = Math.min(Math.max(state.originPx.width + dx, minWidth), maxWidth)
   const height = Math.max(state.originPx.height + dy, minHeight)
   float.value = { ...state.originPx, width, height }
 
-  // 预测框吸附到整格：把方框宽度加回两侧 gutter 与缝宽，再按步距取整
+  // 预测框吸附到整格：方框宽度加回内缩与缝宽后按步距取整
   const cols = Math.min(
-    Math.max(Math.round((width + gutter * 2 + OVERVIEW_GAP) / stepX.value), meta.minW),
+    Math.max(Math.round((width + shrink * 2 + OVERVIEW_GAP) / stepX.value), meta.minW),
     OVERVIEW_COLUMNS - state.origin.x
   )
   const rows = Math.min(
-    Math.max(Math.round((height + gutter * 2 + OVERVIEW_GAP) / stepY.value), meta.minH),
+    Math.max(Math.round((height + shrink * 2 + OVERVIEW_GAP) / stepY.value), meta.minH),
     OVERVIEW_MAX_ROWS
   )
   preview.value = { id: state.id, x: state.origin.x, y: state.origin.y, w: cols, h: rows }
@@ -682,7 +728,6 @@ function setDaysStyle(value: OverviewDaysStyle): void {
         height: `${gridHeight}px`,
         '--ov-col': `${colWidth}px`,
         '--ov-gap': `${OVERVIEW_GAP}px`,
-        '--ov-pad': `${pad}px`,
         '--ov-step-x': `${stepX}px`,
         '--ov-step-y': `${stepY}px`,
         '--ov-row': `${OVERVIEW_ROW_HEIGHT}px`
@@ -691,14 +736,14 @@ function setDaysStyle(value: OverviewDaysStyle): void {
       <!--
         编辑态底板（凹槽）。用绝对定位向外溢 8px，**不参与高度计算** ——
         底板一进文档流就会把页面撑高，进出编辑态时滚动条就会闪。
-        网格线距底板外沿因此是 6(PAD) + 8 = 14px，四边严格相等。
+        块铺满整格，底板只作为网格外一圈 8px 的凹槽露出。
       -->
       <div v-if="editing" class="ov-board" aria-hidden="true"></div>
 
       <!--
-        网格线用 SVG 画，位置由公式算出，不用 CSS 背景平铺。
-        平铺是按小数像素重复的，宽度会累积舍入成「77 / 78 / 78 / 77」；
-        而且第一根线压在 0 处，容器左上角就贴死了。
+        网格线由 SVG 画，沿块与块之间真实缝隙连成完整分区线（共线合并、交点接通）。
+        按「每格边界一条」会有几十根，且被跨列的块截成零星线头；
+        不用 CSS 背景平铺，是因为百分比平铺按小数像素重复，会累积成 77 / 78 交替。
       -->
       <svg
         v-if="editing"
@@ -708,20 +753,12 @@ function setDaysStyle(value: OverviewDaysStyle): void {
         aria-hidden="true"
       >
         <line
-          v-for="(x, index) in verticalLines"
-          :key="`v${index}`"
-          :x1="x"
-          :x2="x"
-          y1="0"
-          :y2="gridHeight"
-        />
-        <line
-          v-for="(y, index) in horizontalLines"
-          :key="`h${index}`"
-          x1="0"
-          :x2="gridWidth"
-          :y1="y"
-          :y2="y"
+          v-for="(line, index) in seamLines"
+          :key="`seam${index}`"
+          :x1="line.x1"
+          :y1="line.y1"
+          :x2="line.x2"
+          :y2="line.y2"
         />
       </svg>
 
