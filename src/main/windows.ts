@@ -29,7 +29,12 @@ function applyIgnoreMouse(win: BrowserWindow): void {
   // 不透明兜底模式下整窗就是卡片：除非开了点击穿透，否则必须始终可点
   if (!useTransparentWindow() && !isClickThrough()) return
   if (!win.isVisible()) return
-  win.setIgnoreMouseEvents(!widgetInteractive, { forward: true })
+  /**
+   * 不传 forward：Windows 上 forward 会保留一层鼠标命中转发，透明区域仍参与光标判定，
+   * 指针在它上面移动时会在下层窗口的光标与组件默认光标之间闪。组件命中判定本来就靠
+   * 主进程 80ms 轮询 + 渲染层引用，不依赖 forward 的事件转发。
+   */
+  win.setIgnoreMouseEvents(!widgetInteractive)
 }
 
 /** 「鼠标点击穿透」开关 */

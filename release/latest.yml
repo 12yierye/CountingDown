@@ -1,8 +1,8 @@
-version: 1.3.1
+version: 1.3.2
 files:
-  - url: CountingDown_Setup_1.3.1.exe
-    sha512: 26JUkw5nMWmkbV++6LMGOvoDc3Rnt0ljG7hV9gFV7I3OCl/Wkr9G5FFJl30MsNHwtJ5PQKxP0CxMuV71rigXuQ==
-    size: 116157668
-path: CountingDown_Setup_1.3.1.exe
-sha512: 26JUkw5nMWmkbV++6LMGOvoDc3Rnt0ljG7hV9gFV7I3OCl/Wkr9G5FFJl30MsNHwtJ5PQKxP0CxMuV71rigXuQ==
-releaseDate: '2026-12-16T07:00:44.345Z'
+  - url: CountingDown_Setup_1.3.2.exe
+    sha512: 5WTBCmbWlNpSK1PTzmVrEz1mYYxYr/HxHf8nU70E99+m00Fsu1+nm/7no/Zqnm61hFiAvZ3+OuSoyb8UhhJJCA==
+    size: 116158427
+path: CountingDown_Setup_1.3.2.exe
+sha512: 5WTBCmbWlNpSK1PTzmVrEz1mYYxYr/HxHf8nU70E99+m00Fsu1+nm/7no/Zqnm61hFiAvZ3+OuSoyb8UhhJJCA==
+releaseDate: '2026-12-19T17:34:08.035Z'
