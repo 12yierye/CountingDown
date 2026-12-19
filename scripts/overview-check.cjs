@@ -321,6 +321,8 @@ app.whenReady().then(async () => {
         await jsonIn(
           win,
           `({tipTooltip: !!document.querySelector('.ov-tip'),
+             canvas: !!document.querySelector('.ov-canvas'),
+             canvasLines: document.querySelectorAll('.ov-canvas__lines line').length,
              board: !!document.querySelector('.ov-board'),
              grips: document.querySelectorAll('.ov-block__grip').length,
              handles: document.querySelectorAll('.ov-block__resize').length,
@@ -329,8 +331,64 @@ app.whenReady().then(async () => {
         )
       )
   )
+  write(
+    'canvas=' +
+      JSON.stringify(
+        await jsonIn(
+          win,
+          `(function(){
+            var content=document.querySelector('.settings-content');
+            var canvas=document.querySelector('.ov-canvas');
+            var grid=document.querySelector('.ov-grid');
+            if(!content||!canvas||!grid)return {error:'missing'};
+            var cr=content.getBoundingClientRect();
+            var vr=canvas.getBoundingClientRect();
+            var gr=grid.getBoundingClientRect();
+            var cs=getComputedStyle(grid);
+            var stepX=parseFloat(cs.getPropertyValue('--ov-step-x'))||0;
+            var stepY=parseFloat(cs.getPropertyValue('--ov-step-y'))||0;
+            var gap=parseFloat(cs.getPropertyValue('--ov-gap'))||0;
+            var gridX=gr.left-cr.left;
+            var gridY=gr.top-cr.top+content.scrollTop;
+            var lines=[].slice.call(document.querySelectorAll('.ov-canvas__lines line')).map(function(l){
+              return {x1:+l.getAttribute('x1'),y1:+l.getAttribute('y1'),
+                      x2:+l.getAttribute('x2'),y2:+l.getAttribute('y2')};
+            });
+            var v=lines.filter(function(l){return Math.abs(l.x1-l.x2)<0.01;});
+            var h=lines.filter(function(l){return Math.abs(l.y1-l.y2)<0.01;});
+            var near=function(u,w){return Math.abs(u-w)<0.75};
+            // 网格线必须落在容器之间的正中间：x = gridX + k*stepX - gap/2
+            var vOk=v.every(function(l){
+              var k=(l.x1-gridX+gap/2)/stepX;
+              return Math.abs(k-Math.round(k))<0.02;
+            });
+            // 横线同理：y = gridY + r*stepY - gap/2
+            var hOk=h.every(function(l){
+              var k=(l.y1-gridY+gap/2)/stepY;
+              return Math.abs(k-Math.round(k))<0.02;
+            });
+            // 竖线纵贯整张画布、横线横贯整张画布
+            var spans=v.every(function(l){return near(l.y1,0)&&near(l.y2,vr.height);}) &&
+                      h.every(function(l){return near(l.x1,0)&&near(l.x2,vr.width);});
+            return {contentW:content.clientWidth, contentH:content.scrollHeight,
+                    canvasW:Math.round(vr.width), canvasH:Math.round(vr.height),
+                    scrollTop:content.scrollTop,
+                    coversWidth:Math.abs(vr.width-content.clientWidth)<1,
+                    coversHeight:vr.height>=content.scrollHeight-1,
+                    pinned:Math.abs((vr.top-cr.top)+content.scrollTop)<1 &&
+                           Math.abs(vr.left-cr.left)<1,
+                    vCount:v.length, hCount:h.length,
+                    vAligned:vOk, hAligned:hOk, spans:spans,
+                    vFirst: v.length?Math.round(v[0].x1):null,
+                    hFirst: h.length?Math.round(h[0].y1):null,
+                    gridX:Math.round(gridX), gridY:Math.round(gridY),
+                    stepX:Math.round(stepX*100)/100, stepY:stepY};
+          })()`
+        )
+      )
+  )
 
-  // 3a) 网格线：沿真实缝隙连成完整分区线（共线合并、T 形交点接通、外端拉到网格边）
+  // 3a) 网格线全部落在容器之间的正中间（列/行边界的缝隙中心），不再有单独的缝线/分区线
   for (let i = 0; i < 25; i += 1) {
     const ready = await evalIn(
       win,
@@ -338,7 +396,7 @@ app.whenReady().then(async () => {
         if(!g)return 0;
         var cs=getComputedStyle(g);
         var stepX=parseFloat(cs.getPropertyValue('--ov-step-x'))||0;
-        var lines=document.querySelectorAll('.ov-lines line').length;
+        var lines=document.querySelectorAll('.ov-canvas__lines line').length;
         return (stepX>0 && lines>0) ? 1 : 0})()`
     )
     if (ready) break
@@ -346,146 +404,80 @@ app.whenReady().then(async () => {
   }
   await wait(250)
   write(
-    'seamLines=' +
+    'gridCenter=' +
       JSON.stringify(
         await jsonIn(
           win,
           `(function(){
+            var content=document.querySelector('.settings-content');
             var grid=document.querySelector('.ov-grid');
-            if(!grid)return {error:'no grid'};
+            if(!content||!grid)return {error:'missing'};
+            var cr=content.getBoundingClientRect();
+            var gr=grid.getBoundingClientRect();
             var cs=getComputedStyle(grid);
             var gap=parseFloat(cs.getPropertyValue('--ov-gap'))||0;
             var stepX=parseFloat(cs.getPropertyValue('--ov-step-x'))||0;
             var stepY=parseFloat(cs.getPropertyValue('--ov-step-y'))||0;
-            var gridW=grid.getBoundingClientRect().width;
-            var gridH=parseFloat(grid.style.height)||grid.clientHeight;
-            var cells=[].slice.call(document.querySelectorAll('[data-block]')).map(function(c){
+            var gridX=gr.left-cr.left;
+            var gridY=gr.top-cr.top+content.scrollTop;
+            var half=gap/2;
+            var vLines=[], hLines=[];
+            [].slice.call(document.querySelectorAll('.ov-canvas__lines line')).forEach(function(l){
+              var x1=+l.getAttribute('x1'), y1=+l.getAttribute('y1'),
+                  x2=+l.getAttribute('x2'), y2=+l.getAttribute('y2');
+              if(Math.abs(x1-x2)<0.01)vLines.push(x1); else hLines.push(y1);
+            });
+            var near=function(u,v){return Math.abs(u-v)<0.75};
+            // 线在容器之间正中间：(线坐标 + gap/2 - 网格原点) 必须是步距的整数倍
+            var centeredV=vLines.every(function(x){
+              var k=(x-gridX+half)/stepX; return Math.abs(k-Math.round(k))<0.02;});
+            var centeredH=hLines.every(function(y){
+              var k=(y-gridY+half)/stepY; return Math.abs(k-Math.round(k))<0.02;});
+            // 每个容器到最近网格线的左右/上下距离必须相等，且至少半个缝宽（不贴线）
+            var blocks=[].slice.call(document.querySelectorAll('[data-block]')).map(function(c){
+              var left=gridX+parseFloat(c.style.left), right=left+parseFloat(c.style.width);
+              var top=gridY+parseFloat(c.style.top), bottom=top+parseFloat(c.style.height);
+              var dist=function(pos,list){
+                var best=1e9; list.forEach(function(v){best=Math.min(best,Math.abs(pos-v))}); return best;
+              };
+              var dl=dist(left,vLines), dr=dist(right,vLines);
+              var dt=dist(top,hLines), db=dist(bottom,hLines);
               return {id:c.getAttribute('data-block'),
-                      left:parseFloat(c.style.left),top:parseFloat(c.style.top),
-                      w:parseFloat(c.style.width),h:parseFloat(c.style.height)};
-            }).map(function(b){b.right=b.left+b.w;b.bottom=b.top+b.h;return b;});
-            var actual=[].slice.call(document.querySelectorAll('.ov-lines line')).map(function(l){
-              return {x1:+l.getAttribute('x1'),y1:+l.getAttribute('y1'),
-                      x2:+l.getAttribute('x2'),y2:+l.getAttribute('y2')};
+                      left:Math.round(dl*100)/100, right:Math.round(dr*100)/100,
+                      top:Math.round(dt*100)/100, bottom:Math.round(db*100)/100,
+                      equal:near(dl,dr)&&near(dt,db),
+                      clear:Math.min(dl,dr,dt,db)>=half-0.01};
             });
-            // 编辑态块四边内缩 2px -> 相邻块之间的可见缝宽 G = gap + 2*inset
-            var inset=2, G=gap+inset*2, half=G/2, tol=0.75;
-            var clamp=function(v,lo,hi){return Math.min(Math.max(v,lo),hi)};
-            var near=function(u,v){return Math.abs(u-v)<tol};
-
-            // 同一坐标上的区间合并：相邻块之间只隔一条缝（G）的续段并成一段
-            var mergeRuns=function(items){
-              var groups=[];
-              items.forEach(function(it){
-                var g=null;
-                for(var i=0;i<groups.length;i++){if(Math.abs(groups[i].key-it.key)<tol){g=groups[i];break;}}
-                if(!g){g={key:it.key,runs:[]};groups.push(g);}
-                g.runs.push([it.a,it.b]);
-              });
-              groups.forEach(function(g){
-                g.runs.sort(function(p,q){return p[0]-q[0]});
-                var merged=[];
-                g.runs.forEach(function(r){
-                  var last=merged[merged.length-1];
-                  if(last && r[0]<=last[1]+G+tol){last[1]=Math.max(last[1],r[1]);}
-                  else merged.push([r[0],r[1]]);
-                });
-                g.runs=merged;
-              });
-              return groups;
-            };
-
-            var vItems=[], hItems=[];
-            for(var i=0;i<cells.length;i++){
-              for(var j=i+1;j<cells.length;j++){
-                var a=cells[i], b=cells[j];
-                var left=a.left<b.left?a:b, right=a.left<b.left?b:a;
-                if(Math.abs(right.left-left.right-G)<tol){
-                  var top=Math.max(left.top,right.top), bottom=Math.min(left.bottom,right.bottom);
-                  if(bottom-top>1){vItems.push({key:(left.right+right.left)/2,a:top,b:bottom});}
-                }
-                var up=a.top<b.top?a:b, down=a.top<b.top?b:a;
-                if(Math.abs(down.top-up.bottom-G)<tol){
-                  var l=Math.max(up.left,down.left), r=Math.min(up.right,down.right);
-                  if(r-l>1){hItems.push({key:(up.bottom+down.top)/2,a:l,b:r});}
-                }
-              }
-            }
-            // 期望线段：线落在缝中线，两端延伸到相邻缝中线，贴网格外缘时拉到网格边
-            var expected=[];
-            mergeRuns(vItems).forEach(function(g){
-              g.runs.forEach(function(run){
-                expected.push({x1:g.key,y1:clamp(run[0]-half,0,gridH),
-                               x2:g.key,y2:clamp(run[1]+half,0,gridH)});
-              });
-            });
-            mergeRuns(hItems).forEach(function(g){
-              g.runs.forEach(function(run){
-                expected.push({x1:clamp(run[0]-half,0,gridW),y1:g.key,
-                               x2:clamp(run[1]+half,0,gridW),y2:g.key});
-              });
-            });
-
-            var used=[], matched=0;
-            expected.forEach(function(e){
-              for(var k=0;k<actual.length;k++){
-                if(used[k])continue;
-                var l=actual[k];
-                if(near(l.x1,e.x1)&&near(l.y1,e.y1)&&near(l.x2,e.x2)&&near(l.y2,e.y2)){
-                  used[k]=true; matched++; return;
-                }
-              }
-            });
-            // 每条线是否严格落在「缝中线」：(坐标 + gap/2) 必须是 step 的整数倍
-            var centered=actual.every(function(l){
-              var vertical=Math.abs(l.x1-l.x2)<0.01;
-              var coord=vertical?l.x1:l.y1;
-              var step=vertical?stepX:stepY;
-              var k=(coord+gap/2)/step;
-              return Math.abs(k-Math.round(k))<0.02;
-            });
-            // 有没有「断口」：端点贴网格边算连通，否则必须落在一条垂直线的身上
-            var connected=actual.every(function(l){
-              var vertical=Math.abs(l.x1-l.x2)<tol;
-              var others=actual.filter(function(o){return o!==l});
-              if(vertical){
-                return [l.y1,l.y2].every(function(v){
-                  if(v<=tol || Math.abs(v-gridH)<tol) return true;
-                  return others.some(function(o){
-                    if(Math.abs(o.y1-o.y2)>=tol) return false;
-                    var lo=Math.min(o.x1,o.x2)-tol, hi=Math.max(o.x1,o.x2)+tol;
-                    return Math.abs(o.y1-v)<tol && l.x1>=lo && l.x1<=hi;
-                  });
-                });
-              }
-              return [l.x1,l.x2].every(function(v){
-                if(v<=tol || Math.abs(v-gridW)<tol) return true;
-                return others.some(function(o){
-                  if(Math.abs(o.x1-o.x2)>=tol) return false;
-                  var lo=Math.min(o.y1,o.y2)-tol, hi=Math.max(o.y1,o.y2)+tol;
-                  return Math.abs(o.x1-v)<tol && l.y1>=lo && l.y1<=hi;
-                });
-              });
-            });
-            return {count:actual.length, expectedCount:expected.length,
-                    allExpected: matched===expected.length, centered:centered,
-                    connected:connected,
-                    gap:gap, stepX:Math.round(stepX*100)/100, stepY:stepY,
-                    gridW:gridW, gridH:gridH, G:G,
-                    expected:expected.map(function(l){
-                      return {x1:Math.round(l.x1*100)/100,y1:Math.round(l.y1*100)/100,
-                              x2:Math.round(l.x2*100)/100,y2:Math.round(l.y2*100)/100};
-                    }),
-                    lines:actual.map(function(l){
-                      return {x1:Math.round(l.x1),y1:Math.round(l.y1),
-                              x2:Math.round(l.x2),y2:Math.round(l.y2)};
-                    })};
+            return {gap:gap, half:half, vCount:vLines.length, hCount:hLines.length,
+                    centeredV:centeredV, centeredH:centeredH,
+                    seamLayerGone: !document.querySelector('.ov-lines'),
+                    blocks:blocks,
+                    allClear: blocks.length>0 && blocks.every(function(b){return b.equal&&b.clear;}),
+                    vX: vLines.map(function(x){return Math.round(x*100)/100;}),
+                    hY: hLines.map(function(y){return Math.round(y*100)/100;})};
           })()`
         )
       )
   )
 
   // 3b) 增删块：添加「统计」→ 4 块；再移除 → 回到 3 块
+  // 同时验证滚动条动态计算：加块超出视口才出滚动条，删掉后必须立刻消失（不能被画布高度顶住）
+  const scrollSnap = () =>
+    jsonIn(
+      win,
+      `(function(){
+        var c=document.querySelector('.settings-content');
+        var g=document.querySelector('.ov-grid');
+        var canvas=document.querySelector('.ov-canvas');
+        return {scrollH:c.scrollHeight, clientH:c.clientHeight,
+                hasBar:c.scrollHeight>c.clientHeight,
+                scrollTop:c.scrollTop,
+                gridH:Math.round(g.getBoundingClientRect().height),
+                canvasH:canvas?Math.round(canvas.getBoundingClientRect().height):null,
+                blocks:document.querySelectorAll('[data-block]').length};
+      })()`
+    )
+  const scrollBeforeAdd = await scrollSnap()
   await evalIn(
     win,
     `(function(){var bs=[].slice.call(document.querySelectorAll('#ov-toolbar-slot .el-button'));
@@ -502,6 +494,7 @@ app.whenReady().then(async () => {
     win,
     `[].slice.call(document.querySelectorAll('[data-block]')).map(function(b){return b.getAttribute('data-block')})`
   )
+  const scrollAfterAdd = await scrollSnap()
   await evalIn(
     win,
     `(function(){var t=document.querySelector('[data-block="stats"] .ov-block__tool.is-danger');if(t)t.click();return t?'ok':'missing'})()`
@@ -511,7 +504,20 @@ app.whenReady().then(async () => {
     win,
     `[].slice.call(document.querySelectorAll('[data-block]')).map(function(b){return b.getAttribute('data-block')})`
   )
+  const scrollAfterRemove = await scrollSnap()
   write('addRemove blocks=' + JSON.stringify({ afterAdd, afterRemove }))
+  write(
+    'scrollDynamic=' +
+      JSON.stringify({
+        beforeAdd: scrollBeforeAdd,
+        afterAdd: scrollAfterAdd,
+        afterRemove: scrollAfterRemove,
+        barAppeared: scrollBeforeAdd.hasBar === false && scrollAfterAdd.hasBar === true,
+        barGone: scrollAfterRemove.hasBar === false &&
+                 scrollAfterRemove.scrollTop === 0 &&
+                 scrollAfterRemove.canvasH === scrollAfterRemove.clientH
+      })
+  )
 
   // 4) Alt + 方向键换位：list 块右移一格
   const before = await styleOf('list')
@@ -573,10 +579,10 @@ app.whenReady().then(async () => {
     win,
     `(function(){
       var cell=document.querySelector('[data-block="quick"]');
-      var grip=cell.querySelector('.ov-block__grip');
-      var r=grip.getBoundingClientRect();
+      var head=cell.querySelector('.ov-block__head');
+      var r=head.getBoundingClientRect();
       window.__cdDrag={x:r.left+4,y:r.top+4};
-      grip.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+4,clientY:r.top+4,bubbles:true}));
+      head.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+4,clientY:r.top+4,bubbles:true}));
       window.dispatchEvent(new PointerEvent('pointermove',{clientX:r.left+4,clientY:r.top+4+108,bubbles:true}));
       return 'ok'})()`
   )
@@ -608,9 +614,9 @@ app.whenReady().then(async () => {
     win,
     `(function(){
       var cell=document.querySelector('[data-block="quick"]');
-      var grip=cell.querySelector('.ov-block__grip');
-      var r=grip.getBoundingClientRect();
-      grip.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+4,clientY:r.top+4,bubbles:true}));
+      var head=cell.querySelector('.ov-block__head');
+      var r=head.getBoundingClientRect();
+      head.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+4,clientY:r.top+4,bubbles:true}));
       var stepY=88;
       window.dispatchEvent(new PointerEvent('pointermove',{clientX:r.left+4,clientY:r.top+4+stepY,bubbles:true}));
       window.dispatchEvent(new PointerEvent('pointerup',{clientX:r.left+4,clientY:r.top+4+stepY,bubbles:true}));

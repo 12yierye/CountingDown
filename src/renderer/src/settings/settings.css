@@ -320,24 +320,91 @@ html.dark .el-button {
 }
 
 /* --------------------------------------------------------------------------
-   圆角按钮的命中区域也是圆的
+   圆角控件的命中区被裁成圆角 → 光标在「目标光标 / 默认箭头」之间跳
    --------------------------------------------------------------------------
-   指针沿按钮边缘移动时，走到四角的圆弧外侧就掉回背景（cursor: auto），
-   看起来就是「hover 一会儿是手、一会儿是箭头」。补一层方形的透明伪元素
-   把四角填平：视觉仍然是圆角，命中区域回到矩形。
-   注意伪元素不能被 overflow 裁掉，所以这条规则不要配 overflow: hidden。
+   圆角会把命中区域一起裁成圆角：指针沿弧边移动或扫过段间细缝时，落到弧外侧
+   就掉回背景（cursor: auto），看起来是「hover 一会儿是手、一会儿是箭头」，
+   直到鼠标停下才稳定。分两类纯 CSS 处理（不做 mousemove 轮询，无 JS 开销）：
+
+   1) 叶子控件（内部只有文字/图标，没有子交互体）：补一层方形透明 ::after 命中层，
+      视觉仍是圆角，点击仍落在控件自身。不要给它们加 overflow: hidden。
+   2) 含子交互体或成组控件（输入框、开关、单选组、分段控件）：盖伪元素会挡住
+      输入框/滑块的点击，所以把目标 cursor 提到外层矩形节点上 —— 指针走到圆角外
+      或段间细缝时命中的仍是外层节点，cursor 不跳；子控件自己的 cursor 照旧生效。
    -------------------------------------------------------------------------- */
 .el-button,
-.settings-nav__item {
+.settings-nav__item,
+.text-vars__chip,
+.ov-block__tool,
+.ov-list__row,
+.ov-card-link,
+.slider-field__value,
+.cd-section__toggle,
+.ov-seg button {
   position: relative;
 }
 
 .el-button::after,
-.settings-nav__item::after {
+.text-vars__chip::after,
+.ov-block__tool::after,
+.ov-block__resize::after,
+.ov-list__row::after,
+.ov-card-link::after,
+.slider-field__value::after,
+.cd-section__toggle::after,
+.ov-seg button::after {
   content: '';
   position: absolute;
-  inset: 0;
+  /* 绝对定位以 padding box 为基准：border 的 1px 不算在内，缩到 -1px 才能连
+     1px 描边外圈也一起补平（漏掉它，贴边移动时那一条仍会掉回箭头） */
+  inset: -1px;
   border-radius: 0;
+}
+
+/* ---- 含子交互体 / 成组控件：cursor 提到矩形外层 ---- */
+.el-switch,
+.el-checkbox,
+.el-radio,
+.el-radio-button {
+  cursor: pointer;
+}
+
+.el-switch.is-disabled,
+.el-checkbox.is-disabled,
+.el-radio.is-disabled,
+.el-radio-button.is-disabled {
+  cursor: not-allowed;
+}
+
+/* 输入框圆角外四角落在外层根节点上，输入态仍是 text */
+.el-input:not(.is-disabled),
+.el-textarea:not(.is-disabled),
+.el-input-number:not(.is-disabled) {
+  cursor: text;
+}
+
+.el-input.is-disabled,
+.el-textarea.is-disabled,
+.el-input-number.is-disabled {
+  cursor: not-allowed;
+}
+
+.el-select:not(.is-disabled),
+.el-color-picker:not(.is-disabled) {
+  cursor: pointer;
+}
+
+/* 分段控件 / 成组按钮：段间 2–4px 细缝也归控件，扫过整排时 cursor 不闪 */
+.settings-switch__seg,
+.ov-seg,
+.text-vars,
+.ov-list {
+  cursor: pointer;
+}
+
+/* 变量分组小标题本身不可点，保持箭头，别跟着整排变手型 */
+.text-vars .text-vars__group {
+  cursor: default;
 }
 
 /* 幽灵 / 文字：无边框，靠 hover 底色标记命中 */
@@ -835,6 +902,7 @@ body {
   background: var(--el-bg-color);
   padding: 14px 10px;
   gap: 4px;
+  overflow: hidden;
 }
 
 /* 左上角：图标 + 模式分段控件。原来这里是一整块品牌信息（图标 + 名称 + 副标题），
@@ -905,7 +973,9 @@ body {
   gap: 2px;
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  /* 导航项是固定的几项、最小窗口高度下也放得下：直接裁掉溢出，不出现任何滚动条。
+     之前 overflow:auto + 命中层 -1px 外扩，导致导航底部常驻一条横向滚动条 */
+  overflow: hidden;
 }
 
 /* 搜索框固定贴在导航上方，不随导航滚动 */
@@ -982,6 +1052,15 @@ body {
     color 0.15s ease;
 }
 
+/* 导航项没有 border，padding box 就是完整矩形：::after 用 inset: 0 就够补平圆角，
+   不能像按钮那样写 -1px，否则会撑出 1px 横向溢出、让导航出现滚动条 */
+.settings-nav__item::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 0;
+}
+
 /* 亮度阶梯：未选中透明 → hover 一级灰 → active 再亮一档 + 文字提到最亮。
    没有色相参与，所以深浅两个主题用的是同一段逻辑，靠变量反相。 */
 .settings-nav__item:hover {
@@ -1054,6 +1133,10 @@ body {
 
 
 .settings-content {
+  /* 画布 `.ov-canvas` 以它为定位基准，并用 isolation 把 z-index:-1 的画布
+     关在本节点内（垫在内容之下、页面底色之上）；不影响自身作为滚动容器 */
+  position: relative;
+  isolation: isolate;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -1287,62 +1370,56 @@ body {
 }
 
 /**
- * 编辑态：底板 + 分区线。
+ * 编辑态：全画布背景 + 分区线。
  *
- * 1) 网格盒子、列宽、行高与视图态完全一致（不重排、页高不变）；只把每块向四边
- *    各内缩 2px（`EDIT_INSET`，在 `boxOf()` 一处扣掉）—— 作为进入编辑态的轻微视觉提示，
- *    也让块边与分区线分开。缝宽 12 → 16，线仍落在原 12px 缝的中线上。
- * 2) 底板 `.ov-board` 绝对定位向外溢 8px，不进文档流；块内缩 2px 后，网格外缘与块之间
- *    露出 2px 底板色，外围再露一圈 8px 凹槽。
- * 3) 分区线按「缝的走向」连成完整分隔线（同一条缝上的相邻段合并、T 形交点接通、
- *    外端拉到网格边），不再是每对相邻块各自缩进 4px 的碎线段。
+ * 1) 网格盒子、列宽、行高与视图态完全一致（不重排、页高不变）；只把每块四边
+ *    各内缩 2px（`EDIT_INSET`，在 `boxOf()` 一处扣掉）—— 作为进入编辑态的轻微
+ *    视觉提示，也让块边与分区线分开。缝宽 12 → 16，线仍落在原 12px 缝的中线上。
+ * 2) 画布 `.ov-canvas` 铺满整个 `.settings-content`（顶栏下、侧栏右），随页面滚动：
+ *    凹槽底色 + 网格线（全部落在容器之间的缝隙正中，容器在两条线中间、不贴线），
+ *    位置只跟窗口宽度与内容高度走，不随块增删/拖动/缩放改变。它 absolute 垫在内容
+ *    之下（z-index:-1，由 `.settings-content` 的 isolation 圈住），不参与布局、不挡点击。
  */
-.ov-grid.is-editing {
-  border-radius: var(--cd-r-md);
-}
-
-/* 底板：凹槽色 + 比网格线更强一档的描边，层级是「底板 > 线 > 无」 */
-.ov-board {
-  position: absolute;
-  inset: -8px;
-  z-index: 0;
-  border: 1px solid var(--cd-line-strong);
-  border-radius: var(--cd-r-md);
-  background: var(--cd-sink);
-  box-shadow: inset 0 1px 0 rgb(0 0 0 / 30%);
-  pointer-events: none;
-  animation: ov-board-in 0.16s ease;
-}
-
-@keyframes ov-board-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.ov-lines {
+.ov-canvas {
   position: absolute;
   top: 0;
   left: 0;
-  z-index: 0;
+  width: 100%;
+  z-index: -1;
   pointer-events: none;
+  background: var(--cd-sink);
+}
+
+.ov-canvas__lines {
+  display: block;
   overflow: visible;
 }
 
-/*
- * 分区线只保留真正分隔两块的那些缝，一屏几条，用 `--cd-line-strong`：
- * `--cd-line` 只比凹槽色亮一档（浅色主题 #dce0e5 对 #e4e7eb 几乎同色），在缝里等于没画。
- *
- * `shape-rendering: crispEdges`：1px 线落在整数坐标上会跨两个半像素、被抗锯齿
- * 混合成 50% 亮度，看起来像"没画"。对齐设备像素后同样是 1px，但颜色是满的。
- */
-.ov-lines line {
-  stroke: var(--cd-line-strong);
+.ov-canvas__lines line {
+  stroke: var(--cd-line);
   stroke-width: 1;
   shape-rendering: crispEdges;
+  opacity: 0.75;
+}
+
+/* 编辑态命中层：整格矩形，垫在卡片下面（DOM 在卡片之前），只负责 cursor 与起拖。
+   卡片圆角 + 2px 内缩环上原本会掉回箭头，补这一层后整格都是 grab */
+.ov-hit {
+  position: absolute;
+  z-index: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+/* 拖拽/缩放期间：整个网格都保持 grabbing（卡片外沿那 1–2px 也不会掉回箭头） */
+.ov-grid.is-dragging {
+  cursor: grabbing;
+}
+
+/* 列表行在滚动容器 .ov-list 内：::after 外扩 1px 会撑出横向滚动条，
+   行自身已有 pointer 父级兜底，命中层收回到自身盒子 */
+.ov-list__row::after {
+  inset: 0;
 }
 
 .ov-grid__cell {
@@ -1442,18 +1519,6 @@ body {
   flex: none;
   height: 18px;
   margin-bottom: 8px;
-}
-
-.ov-block__grip {
-  display: inline-flex;
-  align-items: center;
-  color: var(--cd-ink-3);
-  cursor: grab;
-  touch-action: none;
-}
-
-.ov-block__grip:active {
-  cursor: grabbing;
 }
 
 .ov-block__title {

@@ -62,11 +62,51 @@ const editing = ref(false)
 /** 网格实测宽度：列宽由它算，不写死 */
 const gridRef = ref<HTMLElement | null>(null)
 const gridWidth = ref(0)
+
+/**
+ * 全画布量测（坐标相对 `.settings-content`）。
+ *
+ * 编辑态的底板/淡格线要铺满「顶栏下、侧栏右」的整个内容区 —— 不是只裹住网格盒子，
+ * 否则块一挪、一加行、一缩放，底板就跟着变形。画布高度跟着内容滚动高度走，
+ * 滚到底也是同一张网格板；它与块的位置无关，块只在它上面动。
+ */
+const canvasW = ref(0)
+const canvasH = ref(0)
+const gridOffX = ref(0)
+const gridOffY = ref(0)
 let observer: ResizeObserver | null = null
+let contentObserver: ResizeObserver | null = null
 
 function measure(): void {
   const el = gridRef.value
   gridWidth.value = el ? el.clientWidth : 0
+  const content = el?.closest('.settings-content') as HTMLElement | null
+  if (!el || !content) return
+  const er = el.getBoundingClientRect()
+  const cr = content.getBoundingClientRect()
+  gridOffX.value = er.left - cr.left + content.scrollLeft
+  gridOffY.value = er.top - cr.top + content.scrollTop
+  canvasW.value = content.clientWidth
+  /**
+   * 关键：画布高度不能用 `content.scrollHeight`。
+   * 画布本身是 `.settings-content` 里的绝对定位子节点，会被算进滚动高度 ——
+   * 内容一超长（拖动预览多出一行 / 加块）画布就被拉高，之后即使块收回去，
+   * 「被撑高的画布」仍把 scrollHeight 顶在那里，滚动条只出现、不消失。
+   * 这里只按真实流内容算自然高度（.ov 实际高度 + 上下内边距），画布再跟它走；
+   * 内容没超出可视区时画布等于可视高度，不产生滚动，滚动条自然消失。
+   */
+  const root = content.querySelector('.ov') as HTMLElement | null
+  const cs = getComputedStyle(content)
+  const padTop = parseFloat(cs.paddingTop) || 0
+  const padBottom = parseFloat(cs.paddingBottom) || 0
+  const natural = padTop + (root ? root.offsetHeight : 0) + padBottom
+  canvasH.value = Math.max(content.clientHeight, Math.ceil(natural))
+}
+
+/** 窗口缩放既影响列宽也影响滚动高度，两件事一起重算 */
+function onViewportChange(): void {
+  measure()
+  repositionPopover()
 }
 
 onMounted(() => {
@@ -74,20 +114,27 @@ onMounted(() => {
   if (gridRef.value) {
     observer = new ResizeObserver(() => measure())
     observer.observe(gridRef.value)
+    const content = gridRef.value.closest('.settings-content')
+    if (content) {
+      contentObserver = new ResizeObserver(() => measure())
+      contentObserver.observe(content)
+    }
   }
   window.addEventListener('pointerdown', onGlobalPointerDown, true)
   window.addEventListener('keydown', onGlobalKeydown, true)
   // 浮层是 fixed：窗口缩放、内容区滚动后齿轮会移动，浮层必须跟着重摆
-  window.addEventListener('resize', repositionPopover)
+  window.addEventListener('resize', onViewportChange)
   window.addEventListener('scroll', repositionPopover, true)
 })
 
 onBeforeUnmount(() => {
   observer?.disconnect()
   observer = null
+  contentObserver?.disconnect()
+  contentObserver = null
   window.removeEventListener('pointerdown', onGlobalPointerDown, true)
   window.removeEventListener('keydown', onGlobalKeydown, true)
-  window.removeEventListener('resize', repositionPopover)
+  window.removeEventListener('resize', onViewportChange)
   window.removeEventListener('scroll', repositionPopover, true)
   stopDrag()
   if (saveTimer) clearTimeout(saveTimer)
@@ -142,8 +189,10 @@ function rowPx(rows: number): number {
 }
 
 /** 块在像素坐标系里的方框：渲染、拖动起点、缩放上限都用它，保证三处算式只有一份 */
-function boxOf(block: OverviewBlock): { left: number; top: number; width: number; height: number } {
-  const shrink = inset.value
+function boxOf(
+  block: OverviewBlock,
+  shrink = inset.value
+): { left: number; top: number; width: number; height: number } {
   const left = block.x * stepX.value + shrink
   const top = block.y * stepY.value + shrink
   /**
@@ -155,6 +204,22 @@ function boxOf(block: OverviewBlock): { left: number; top: number; width: number
       ? Math.max(0, gridWidth.value - left - shrink)
       : px(block.w) - shrink * 2
   return { left, top, width, height: rowPx(block.h) - shrink * 2 }
+}
+
+/**
+ * 编辑态命中层：盖住整格（不内缩、不带圆角），垫在卡片下面。
+ * 卡片的 `overflow: hidden` + 圆角会把命中区也裁成圆角，2px 内缩又在卡片外留了一圈空；
+ * 指针沿卡片边缘或四角移动时，那里落到网格背景上就是箭头，cursor 在 grab / 箭头之间跳。
+ * 这一层把整格补齐，边缘与圆角处仍是 grab，按下也能直接起拖。
+ */
+function hitStyle(block: OverviewBlock): Record<string, string> {
+  const box = boxOf(block, 0)
+  return {
+    left: `${box.left}px`,
+    top: `${box.top}px`,
+    width: `${box.width}px`,
+    height: `${box.height}px`
+  }
 }
 
 function blockStyle(block: OverviewBlock): Record<string, string> {
@@ -209,81 +274,49 @@ const rowCount = computed(() => {
 const gridHeight = computed(() => rowCount.value * stepY.value - OVERVIEW_GAP)
 
 /**
- * 网格线 = 各块之间真实存在的缝，**连成完整的分区线**。
+ * 画布网格线：覆盖整个内容区，与块网格共用同一套列距/行距与原点。
  *
- * 为什么不是「每列/每行边界各一条」：块可以跨行跨列（状态卡横跨 12 列），
- * 规则网格的线会从块中间穿过去，被块遮住后只剩零星线头，反而显得杂乱。
- * 也不按「每对相邻块单独画一段」：那样每条线两端各缩 4px，T 形交点周围全是断口，
- * 看起来断断续续。
- *
- * 这里按「缝的走向」合并：
- *   - 竖向缝：列边界 k 上逐行看左右是否都有块贴着它，连续的行合并成一段，
- *     上下两端延伸到相邻横向缝的中线（贴着网格外缘时直接拉到网格边）；
- *   - 横向缝同理，逐列看上下是否都有块贴着它。
- * 默认布局因此是「一条通栏横线 + 一条从交点垂到网格底的竖线」，没有断口。
+ * 线一律落在「容器之间的正中间」：列边界/行边界处的缝隙中心
+ * （`k * step - gap / 2`），而不是贴着容器左缘/上缘。容器落在两条线正中，
+ * 两侧各留 `gap / 2`（编辑态块再内缩 2px，实际两侧各 8px）。
+ * 不再单画一层「缝线/分区线」——整张画布就这一套固定的网格。
+ * 位置只跟窗口宽度、内容高度走，不参与块布局计算；块怎么拖、增删、缩放，线都不动。
  */
-interface SeamLine {
+interface CanvasLine {
   x1: number
   y1: number
   x2: number
   y2: number
 }
 
-const seamLines = computed<SeamLine[]>(() => {
-  if (!editing.value || gridWidth.value <= 0) return []
-  const blocks = layout.value.blocks
-  const rows = rowCount.value
-  const cols = OVERVIEW_COLUMNS
-  const out: SeamLine[] = []
+const canvasGridLines = computed<CanvasLine[]>(() => {
+  if (!editing.value || canvasW.value <= 0 || canvasH.value <= 0) return []
+  const sx = stepX.value
+  const sy = stepY.value
+  if (sx <= 0 || sy <= 0) return []
+  const x0 = gridOffX.value
+  const y0 = gridOffY.value
+  const w = canvasW.value
+  const h = canvasH.value
+  const half = OVERVIEW_GAP / 2
+  const lines: CanvasLine[] = []
 
-  const covers = (b: OverviewBlock, c: number, r: number): boolean =>
-    c >= b.x && c < b.x + b.w && r >= b.y && r < b.y + b.h
-
-  /** 缝中线：两条轴上的缝中线都落在原 12px 缝的正中，与块的内缩无关 */
-  const seamX = (k: number): number => k * stepX.value - OVERVIEW_GAP / 2
-  const seamY = (r: number): number => r * stepY.value - OVERVIEW_GAP / 2
-
-  // 竖向缝：列边界 k（1..cols-1）
-  for (let k = 1; k < cols; k += 1) {
-    let runStart = -1
-    for (let r = 0; r <= rows; r += 1) {
-      const open =
-        r < rows &&
-        blocks.some((b) => b.x + b.w === k && covers(b, k - 1, r)) &&
-        blocks.some((b) => b.x === k && covers(b, k, r))
-      if (open && runStart < 0) runStart = r
-      if (!open && runStart >= 0) {
-        const runEnd = r - 1
-        const x = seamX(k)
-        const y1 = runStart === 0 ? 0 : seamY(runStart)
-        const y2 = runEnd >= rows - 1 ? gridHeight.value : seamY(runEnd + 1)
-        out.push({ x1: x, y1, x2: x, y2 })
-        runStart = -1
-      }
-    }
+  // 竖线：每个列边界的缝隙中心，纵贯整张画布
+  const kFirst = Math.ceil((half - x0) / sx)
+  const kLast = Math.floor((w - x0 + half) / sx)
+  for (let k = kFirst; k <= kLast; k += 1) {
+    const x = x0 + k * sx - half
+    lines.push({ x1: x, y1: 0, x2: x, y2: h })
   }
 
-  // 横向缝：行边界 r（1..rows-1）
-  for (let r = 1; r < rows; r += 1) {
-    let runStart = -1
-    for (let c = 0; c <= cols; c += 1) {
-      const open =
-        c < cols &&
-        blocks.some((b) => b.y + b.h === r && covers(b, c, r - 1)) &&
-        blocks.some((b) => b.y === r && covers(b, c, r))
-      if (open && runStart < 0) runStart = c
-      if (!open && runStart >= 0) {
-        const runEnd = c - 1
-        const y = seamY(r)
-        const x1 = runStart === 0 ? 0 : seamX(runStart)
-        const x2 = runEnd >= cols - 1 ? gridWidth.value : seamX(runEnd + 1)
-        out.push({ x1, y1: y, x2, y2: y })
-        runStart = -1
-      }
-    }
+  // 横线：每个行边界的缝隙中心，横贯整张画布
+  const rFirst = Math.ceil((half - y0) / sy)
+  const rLast = Math.floor((h - y0 + half) / sy)
+  for (let r = rFirst; r <= rLast; r += 1) {
+    const y = y0 + r * sy - half
+    lines.push({ x1: 0, y1: y, x2: w, y2: y })
   }
-
-  return out
+  return lines
 })
 
 /* -------------------------------- 拖拽 -------------------------------- */
@@ -435,6 +468,8 @@ function toggleEditing(): void {
   // 菜单只属于编辑态，退出时一起收掉，否则再进编辑它会自己冒出来
   addOpen.value = false
   if (!editing.value) closePopover()
+  // 进出编辑态后内容高度/偏移可能变（比如刚退出滚动条消失），画布量测补一次
+  void nextTick(() => measure())
 }
 
 function dropBlock(id: OverviewBlockId): void {
@@ -720,10 +755,30 @@ function setDaysStyle(value: OverviewDaysStyle): void {
       </el-tooltip>
     </Teleport>
 
+    <!--
+      编辑态画布背景：底板 + 淡色全格线，铺满整个设置内容区、随页面滚动。
+      Teleport 到 .settings-content（外层滚动容器）才能盖住整个内容区 ——
+      以前底板放在 .ov-grid 里，尺寸跟着块行数走，块一动背景就跟着变形。
+    -->
+    <Teleport v-if="editing" to=".settings-content" defer>
+      <div class="ov-canvas" :style="{ height: `${canvasH}px` }" aria-hidden="true">
+        <svg class="ov-canvas__lines" :width="canvasW" :height="canvasH">
+          <line
+            v-for="(line, index) in canvasGridLines"
+            :key="`cgrid${index}`"
+            :x1="line.x1"
+            :y1="line.y1"
+            :x2="line.x2"
+            :y2="line.y2"
+          />
+        </svg>
+      </div>
+    </Teleport>
+
     <div
       ref="gridRef"
       class="ov-grid"
-      :class="{ 'is-editing': editing }"
+      :class="{ 'is-editing': editing, 'is-dragging': !!drag }"
       :style="{
         height: `${gridHeight}px`,
         '--ov-col': `${colWidth}px`,
@@ -734,33 +789,18 @@ function setDaysStyle(value: OverviewDaysStyle): void {
       }"
     >
       <!--
-        编辑态底板（凹槽）。用绝对定位向外溢 8px，**不参与高度计算** ——
-        底板一进文档流就会把页面撑高，进出编辑态时滚动条就会闪。
-        块铺满整格，底板只作为网格外一圈 8px 的凹槽露出。
+        编辑态命中层：把每块的可抓取区域补回整格（含 2px 内缩环与圆角外），
+        垫在卡片下面；拖拽中隐藏，避免指针停在卡片外沿时仍是 grab。
       -->
-      <div v-if="editing" class="ov-board" aria-hidden="true"></div>
-
-      <!--
-        网格线由 SVG 画，沿块与块之间真实缝隙连成完整分区线（共线合并、交点接通）。
-        按「每格边界一条」会有几十根，且被跨列的块截成零星线头；
-        不用 CSS 背景平铺，是因为百分比平铺按小数像素重复，会累积成 77 / 78 交替。
-      -->
-      <svg
-        v-if="editing"
-        class="ov-lines"
-        :width="gridWidth"
-        :height="gridHeight"
-        aria-hidden="true"
-      >
-        <line
-          v-for="(line, index) in seamLines"
-          :key="`seam${index}`"
-          :x1="line.x1"
-          :y1="line.y1"
-          :x2="line.x2"
-          :y2="line.y2"
-        />
-      </svg>
+      <template v-if="editing && !drag">
+        <div
+          v-for="block in layout.blocks"
+          :key="`hit-${block.id}`"
+          class="ov-hit"
+          :style="hitStyle(block)"
+          @pointerdown="(event: PointerEvent) => beginDrag(block, 'move', event)"
+        ></div>
+      </template>
 
       <!-- 预测框：松手后会占的格子，跟手的是块本身 -->
       <div v-if="preview" class="ov-ghost" :style="ghostStyle">

@@ -71,9 +71,7 @@ function onKeydown(event: KeyboardEvent): void {
     @keydown="onKeydown"
   >
     <header class="ov-block__head">
-      <span v-if="editing" class="ov-block__grip" :title="t('overview.edit.drag')">
-        <el-icon :size="13"><Rank /></el-icon>
-      </span>
+      <!-- 不再摆左上角拖拽图标：整张卡都是拖动面，那个图标只是重复提示，还占标题位置 -->
       <span class="ov-block__title">{{ title }}</span>
       <span v-if="editing" class="ov-block__tools">
         <button
